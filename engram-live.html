@@ -1,0 +1,364 @@
+<title>Engram Live — Watch a Memory Form</title>
+<style>
+  :root {
+    --ground:#0C0D14; --ground2:#101220; --surface:#171A28; --surface2:#1E2236;
+    --line:#2A2E48; --line2:#3a3f60; --text:#D7D9E9; --dim:#8B90AD; --faint:#5d6280;
+    --accent:#46E0C0; --amber:#F0B454; --good:#5FD08A; --kill:#F0667A; --episodic:#7C84C8;
+    --mono: ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;
+    --sans: system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  * { box-sizing:border-box; }
+  html,body { height:100%; }
+  body { margin:0; background:var(--ground); color:var(--text); font-family:var(--sans); -webkit-font-smoothing:antialiased; }
+  .mono { font-family:var(--mono); }
+  .num { font-variant-numeric:tabular-nums; }
+  button { font-family:inherit; cursor:pointer; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+  /* shell */
+  .app { display:flex; flex-direction:column; height:100vh; min-height:560px; }
+  header {
+    display:flex; align-items:center; gap:14px; padding:11px 18px;
+    border-bottom:1px solid var(--line); background:var(--ground2); flex-wrap:wrap;
+  }
+  .logo { font-family:var(--mono); font-weight:700; font-size:14px; letter-spacing:.04em; }
+  .logo b { color:var(--accent); }
+  .tag { font-family:var(--mono); font-size:10.5px; color:var(--faint); border:1px solid var(--line); padding:3px 8px; border-radius:100px; }
+  .controls { display:flex; align-items:center; gap:8px; margin-left:auto; flex-wrap:wrap; }
+  .btn {
+    font-family:var(--mono); font-size:12px; color:var(--text); background:var(--surface);
+    border:1px solid var(--line2); border-radius:8px; padding:7px 13px; transition:.15s;
+  }
+  .btn:hover { border-color:var(--accent); color:var(--accent); }
+  .btn.primary { background:var(--accent-soft,rgba(70,224,192,.12)); border-color:var(--accent); color:var(--accent); }
+  .btn:disabled { opacity:.4; cursor:default; }
+  .speed { display:flex; align-items:center; gap:7px; font-family:var(--mono); font-size:11px; color:var(--dim); }
+  input[type=range]{ accent-color:var(--accent); width:90px; }
+
+  main { flex:1; display:grid; grid-template-columns: 360px 1fr; min-height:0; }
+
+  /* left: chat + pipeline */
+  .left { display:flex; flex-direction:column; border-right:1px solid var(--line); min-height:0; background:var(--ground2); }
+  .panel-h { font-family:var(--mono); font-size:10.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--accent); padding:13px 16px 8px; }
+  .chat { flex:1; overflow-y:auto; padding:4px 16px 16px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:92%; padding:10px 13px; border-radius:13px; font-size:13.5px; line-height:1.5; animation:rise .35s ease; }
+  .msg.user { align-self:flex-end; background:var(--surface2); border:1px solid var(--line2); border-bottom-right-radius:4px; }
+  .msg.bot { align-self:flex-start; background:var(--surface); border:1px solid var(--line); border-bottom-left-radius:4px; color:var(--dim); }
+  .msg .who { font-family:var(--mono); font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--faint); margin-bottom:4px; }
+  .msg.sess { align-self:center; background:transparent; border:1px dashed var(--line2); color:var(--faint);
+    font-family:var(--mono); font-size:10.5px; padding:4px 12px; border-radius:100px; }
+  .msg .extracted { margin-top:8px; display:flex; flex-direction:column; gap:5px; }
+  .fchip { font-family:var(--mono); font-size:11px; color:var(--accent); background:rgba(70,224,192,.08);
+    border:1px solid rgba(70,224,192,.25); border-radius:6px; padding:4px 8px; animation:rise .4s ease; }
+  .fchip.super { color:var(--amber); border-color:rgba(240,180,84,.3); background:rgba(240,180,84,.07); }
+  @keyframes rise { from{opacity:0; transform:translateY(6px);} to{opacity:1; transform:none;} }
+
+  /* pipeline */
+  .pipe { border-top:1px solid var(--line); padding:12px 16px 14px; }
+  .agents { display:flex; flex-wrap:wrap; gap:6px; }
+  .agent { font-family:var(--mono); font-size:10px; letter-spacing:.03em; color:var(--faint);
+    border:1px solid var(--line); border-radius:100px; padding:4px 9px; transition:.2s; }
+  .agent.on { color:var(--ground); background:var(--accent); border-color:var(--accent); box-shadow:0 0 16px rgba(70,224,192,.5); }
+  .opcap { font-family:var(--mono); font-size:11px; color:var(--dim); margin-top:10px; min-height:16px; }
+  .opcap b { color:var(--accent); }
+
+  /* right: graph */
+  .right { position:relative; min-height:0; display:flex; flex-direction:column; }
+  #g { flex:1; display:block; width:100%; height:100%; }
+  .legend { position:absolute; top:12px; left:14px; display:flex; flex-direction:column; gap:5px;
+    background:rgba(16,18,32,.7); border:1px solid var(--line); border-radius:9px; padding:9px 11px; backdrop-filter:blur(6px); }
+  .legend .li { display:flex; align-items:center; gap:7px; font-family:var(--mono); font-size:10.5px; color:var(--dim); }
+  .dot { width:9px; height:9px; border-radius:50%; }
+  .stats { position:absolute; top:12px; right:14px; display:flex; gap:8px; }
+  .stat { background:rgba(16,18,32,.7); border:1px solid var(--line); border-radius:9px; padding:7px 11px; text-align:center; backdrop-filter:blur(6px); }
+  .stat .v { font-family:var(--mono); font-size:18px; font-weight:700; color:var(--text); }
+  .stat .l { font-family:var(--mono); font-size:9px; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); }
+  .tip { position:absolute; pointer-events:none; background:#05060c; border:1px solid var(--line2); border-radius:8px;
+    padding:7px 10px; font-size:12px; max-width:240px; color:var(--text); opacity:0; transition:opacity .12s; z-index:5; line-height:1.4; }
+  .tip .k { font-family:var(--mono); font-size:9px; letter-spacing:.08em; text-transform:uppercase; color:var(--accent); display:block; margin-bottom:3px; }
+
+  /* query bar */
+  .qbar { display:flex; gap:9px; padding:12px 14px; border-top:1px solid var(--line); background:var(--ground2); }
+  .qbar input[type=text]{ flex:1; background:var(--surface); border:1px solid var(--line2); border-radius:9px;
+    color:var(--text); font-family:var(--sans); font-size:13.5px; padding:9px 12px; }
+  .qbar input::placeholder { color:var(--faint); }
+  .answer { padding:0 14px 12px; background:var(--ground2); }
+  .answer .box { background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--accent);
+    border-radius:9px; padding:11px 14px; font-size:13.5px; animation:rise .3s ease; }
+  .answer .box.abstain { border-left-color:var(--kill); }
+  .answer .src { font-family:var(--mono); font-size:11px; color:var(--dim); margin-top:7px; }
+
+  @media (max-width:780px){
+    main { grid-template-columns:1fr; }
+    .left { border-right:none; border-bottom:1px solid var(--line); max-height:42vh; }
+  }
+</style>
+
+<div class="app">
+  <header>
+    <span class="logo">◐ ENGRAM<b>·</b>live</span>
+    <span class="tag">watch a memory form</span>
+    <div class="controls">
+      <button class="btn primary" id="play">▶ Play</button>
+      <button class="btn" id="step">Step ⏭</button>
+      <button class="btn" id="reset">↺ Reset</button>
+      <span class="speed">slow <input type="range" id="spd" min="600" max="2600" value="1500" step="100"> fast</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="left">
+      <div class="panel-h">conversation · multi-session</div>
+      <div class="chat" id="chat"></div>
+      <div class="pipe">
+        <div class="agents" id="agents"></div>
+        <div class="opcap" id="opcap">Press <b>Play</b> to begin ingesting a conversation.</div>
+      </div>
+    </div>
+
+    <div class="right">
+      <canvas id="g"></canvas>
+      <div class="legend">
+        <div class="li"><span class="dot" style="background:var(--accent)"></span>extracted fact</div>
+        <div class="li"><span class="dot" style="background:var(--episodic)"></span>raw turn (episodic)</div>
+        <div class="li"><span class="dot" style="background:var(--faint)"></span>entity node</div>
+        <div class="li"><span class="dot" style="background:var(--amber)"></span>retrieved / active</div>
+        <div class="li"><span class="dot" style="background:#444;border:1px dashed #777"></span>tombstoned (superseded)</div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="v num" id="s-mem">0</div><div class="l">memories</div></div>
+        <div class="stat"><div class="v num" id="s-edge">0</div><div class="l">edges</div></div>
+        <div class="stat"><div class="v num" id="s-ret">100%</div><div class="l">retained</div></div>
+      </div>
+      <div class="tip" id="tip"></div>
+    </div>
+  </main>
+
+  <div class="answer" id="answerWrap"></div>
+  <div class="qbar">
+    <input type="text" id="q" placeholder="Ask the memory anything — e.g. “what degree did I graduate with?”" />
+    <button class="btn primary" id="ask">Recall</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function(){
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const STOP = new Set("a an the i you he she it we they my your is are was to of in on at for and or but with this that do does did have has had we're im".split(" "));
+
+  // ---- scenario: a multi-session conversation, with pre-authored extraction (no LLM in-sandbox) ----
+  const SCRIPT = [
+    {t:"session", text:"Session 1 · Mon"},
+    {t:"user", text:"Hi! I'm Manish, I lead engineering at a startup in Tokyo.",
+      facts:[{text:"User's name is Manish", ents:["manish"], imp:.9},
+             {text:"Manish leads engineering at a startup in Tokyo", ents:["manish","startup","tokyo"], imp:.8}]},
+    {t:"bot", text:"Nice to meet you, Manish."},
+    {t:"user", text:"I strongly prefer TypeScript over Python for product code.",
+      facts:[{text:"Prefers TypeScript over Python", ents:["typescript","python"], imp:.7}]},
+    {t:"user", text:"We're building a memory agent and want it to be the fastest one.",
+      facts:[{text:"Project: a memory agent, goal = fastest", ents:["startup","memory agent"], imp:.85}]},
+    {t:"user", text:"For now we store vectors in a simple in-memory store.",
+      facts:[{text:"Vector store = in-memory (for now)", ents:["memory agent","vector store"], imp:.5, id:"vs1"}]},
+    {t:"user", text:"I graduated with a degree in Business Administration.",
+      facts:[{text:"Graduated with a Business Administration degree", ents:["manish","business administration"], imp:.6}]},
+    {t:"user", text:"Thanks, this is great!", facts:[{text:"(pleasantry)", ents:[], imp:.08, trivial:true}]},
+    {t:"session", text:"Session 2 · three weeks later"},
+    {t:"user", text:"Update: we migrated off the in-memory store — we use Qdrant now.",
+      facts:[{text:"Vector store = Qdrant", ents:["memory agent","vector store","qdrant"], imp:.7, supersedes:"vs1"}]},
+    {t:"user", text:"My daily commute is 45 minutes each way.",
+      facts:[{text:"Daily commute is 45 minutes each way", ents:["manish","commute"], imp:.55}]},
+    {t:"query", q:"What degree did I graduate with?", answer:"You graduated with a degree in Business Administration.", match:["business administration","degree","graduate"]},
+    {t:"query", q:"Which vector store do we use now?", answer:"You currently use Qdrant (you migrated off the in-memory store).", match:["vector store","qdrant"]},
+  ];
+
+  // ---- state ----
+  let mem=[], ents=new Map(), edges=[], turn=0, idx=0, playing=false, timer=null, speed=1500;
+  const AGENTS = ["Extractor","Embedder","Graph-link","Forgetter","Retriever","Reranker","Answerer"];
+  const $ = s => document.querySelector(s);
+  const chat=$("#chat"), agentsEl=$("#agents"), opcap=$("#opcap"), answerWrap=$("#answerWrap"), tip=$("#tip");
+  AGENTS.forEach(a=>{ const d=document.createElement("span"); d.className="agent"; d.textContent=a; d.dataset.a=a; agentsEl.appendChild(d); });
+
+  const cvs=$("#g"), ctx=cvs.getContext("2d"); let W=0,H=0,dpr=1;
+  function size(){ const r=cvs.getBoundingClientRect(); dpr=Math.min(devicePixelRatio||1,2); W=r.width; H=r.height; cvs.width=W*dpr; cvs.height=H*dpr; ctx.setTransform(dpr,0,0,dpr,0,0); }
+  addEventListener("resize", size);
+
+  function ent(name){
+    if(ents.has(name)) return ents.get(name);
+    const n={ id:"e:"+name, kind:"entity", label:name, x:W/2+(Math.random()-.5)*120, y:H/2+(Math.random()-.5)*120, vx:0,vy:0, r:4, born:performance.now?0:0, alpha:0 };
+    ents.set(name,n); return n;
+  }
+  function lightAgents(list, cap){
+    document.querySelectorAll(".agent").forEach(a=>a.classList.toggle("on", list.includes(a.dataset.a)));
+    opcap.innerHTML = cap;
+    if(!reduce) setTimeout(()=>document.querySelectorAll(".agent").forEach(a=>a.classList.remove("on")), Math.min(speed*0.7,1200));
+  }
+  function addMsg(cls, who, text){
+    const d=document.createElement("div"); d.className="msg "+cls;
+    if(cls==="sess"){ d.textContent=text; }
+    else { d.innerHTML='<div class="who">'+who+'</div>'+escapeHtml(text); }
+    chat.appendChild(d); chat.scrollTop=chat.scrollHeight; return d;
+  }
+  function escapeHtml(s){ return s.replace(/[&<>]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+  function ingest(step){
+    turn++;
+    const msgEl = addMsg("user","User · turn "+turn, step.text);
+    // episodic raw node
+    const epi={ id:"m"+mem.length, kind:"episodic", text:step.text, ents:[], imp:.3, born:now(), last:turn, valid:true, x:W*0.6+(Math.random()-.5)*80, y:H/2+(Math.random()-.5)*80, vx:0,vy:0, r:6, alpha:0 };
+    mem.push(epi);
+    lightAgents(["Extractor","Embedder","Graph-link","Forgetter"], "<b>Extract</b> → embed → link → forget");
+    const ex=document.createElement("div"); ex.className="extracted"; msgEl.appendChild(ex);
+    (step.facts||[]).forEach((f,i)=>{
+      setTimeout(()=>{
+        if(f.trivial){ const c=document.createElement("div"); c.className="fchip"; c.style.opacity=.6; c.textContent="↯ low importance — will fade"; ex.appendChild(c); }
+        const node={ id:"m"+mem.length, kind:"fact", text:f.text, ents:f.ents||[], imp:f.imp, born:now(), last:turn, valid:true,
+          x:W*0.55+(Math.random()-.5)*140, y:H/2+(Math.random()-.5)*140, vx:0,vy:0, r:0, alpha:0, trivial:f.trivial };
+        if(f.supersedes){ const old=mem.find(m=>m.tag===f.supersedes); if(old){ old.valid=false; old.supersededBy=node.id; node.supersedes=old.id; } }
+        if(f.id) node.tag=f.id;
+        mem.push(node);
+        (f.ents||[]).forEach(e=>{ const en=ent(e); edges.push({a:node,b:en}); });
+        if(!f.trivial){ const c=document.createElement("div"); c.className="fchip"+(f.supersedes?" super":""); c.textContent=(f.supersedes?"⇄ updates · ":"+ fact · ")+f.text; ex.appendChild(c); chat.scrollTop=chat.scrollHeight; }
+        updateStats();
+      }, reduce?0:220*(i+1));
+    });
+    decayPass();
+    updateStats();
+  }
+  function now(){ return turn; }
+
+  function decayPass(){
+    // Ebbinghaus-ish: retention by importance + recency (in "turns"); reinforced facts persist.
+    mem.forEach(m=>{
+      const S = 1 + 6*m.imp + 1.4*((m.access||0));
+      m.retention = Math.exp(-(turn - m.last)/S);
+    });
+  }
+  function strength(m){ return Math.max(m.imp, m.retention??1); }
+
+  function botSay(step){ addMsg("bot","Assistant", step.text); }
+  function session(step){ addMsg("sess","",step.text); }
+
+  function runQuery(step){
+    addMsg("user","User · query", step.q);
+    lightAgents(["Retriever","Reranker","Answerer"], "<b>Retrieve</b> (vector ⊕ BM25 ⊕ graph) → rerank → answer");
+    const res = retrieve(step.match || tokens(step.q));
+    setTimeout(()=> showAnswer(step.answer, res), reduce?0:speed*0.45);
+  }
+
+  function tokens(q){ return q.toLowerCase().match(/[a-z0-9]+/g)?.filter(t=>t.length>1 && !STOP.has(t)) || []; }
+
+  function retrieve(matchTerms){
+    // score active memories by keyword/entity overlap (BM25-ish, deterministic, no API)
+    const terms = matchTerms.map(t=>t.toLowerCase());
+    const scored = mem.filter(m=>m.valid!==false).map(m=>{
+      const hay = (m.text+" "+(m.ents||[]).join(" ")).toLowerCase();
+      let s=0; terms.forEach(t=>{ if(hay.includes(t)) s += (m.ents||[]).join(" ").includes(t)?2:1; });
+      s *= (0.5 + 0.5*strength(m)) * (m.kind==="fact"?1.25:1);
+      return {m,s};
+    }).filter(x=>x.s>0).sort((a,b)=>b.s-a.s);
+    const top = scored.slice(0,3);
+    // highlight + reinforce
+    mem.forEach(m=>m.hot=0);
+    top.forEach((x,i)=>{ x.m.hot=1-i*0.25; x.m.access=(x.m.access||0)+1; x.m.last=turn; });
+    decayPass(); updateStats();
+    if(!reduce) setTimeout(()=>{ mem.forEach(m=>m.hot=0); }, 2600);
+    return top;
+  }
+
+  function showAnswer(scriptedAnswer, res){
+    let html;
+    if(res.length===0){
+      html='<div class="box abstain">I don\'t have that information.<div class="src">no memory matched — honest abstention</div></div>';
+    } else {
+      const ans = scriptedAnswer || res[0].m.text;
+      html='<div class="box">'+escapeHtml(ans)+'<div class="src">recalled from: '+res.map(r=>"“"+shorten(r.m.text)+"”").join(" · ")+'</div></div>';
+    }
+    answerWrap.innerHTML=html;
+  }
+  function shorten(s){ return s.length>42? s.slice(0,40)+"…" : s; }
+
+  function stepForward(){
+    if(idx>=SCRIPT.length){ pause(); opcap.innerHTML="<b>Done.</b> Try the query box below."; return; }
+    const step=SCRIPT[idx++];
+    answerWrap.innerHTML="";
+    if(step.t==="user") ingest(step);
+    else if(step.t==="bot") botSay(step);
+    else if(step.t==="session") session(step);
+    else if(step.t==="query") runQuery(step);
+    $("#step").disabled = idx>=SCRIPT.length && false;
+  }
+  function play(){ if(playing) return; playing=true; $("#play").textContent="⏸ Pause"; $("#play").classList.add("primary");
+    const loop=()=>{ if(!playing) return; stepForward(); if(idx>=SCRIPT.length){ pause(); return; } timer=setTimeout(loop, speed); };
+    loop();
+  }
+  function pause(){ playing=false; clearTimeout(timer); $("#play").textContent="▶ Play"; }
+  function reset(){ pause(); mem=[]; ents=new Map(); edges=[]; turn=0; idx=0; chat.innerHTML=""; answerWrap.innerHTML=""; opcap.innerHTML="Press <b>Play</b> to begin ingesting a conversation."; updateStats(); }
+
+  function updateStats(){
+    const active=mem.filter(m=>m.valid!==false);
+    $("#s-mem").textContent=mem.length;
+    $("#s-edge").textContent=edges.length;
+    const ret = active.length? Math.round(100*active.reduce((s,m)=>s+(m.retention??1),0)/active.length):100;
+    $("#s-ret").textContent=ret+"%";
+  }
+
+  // ---- controls ----
+  $("#play").onclick=()=> playing?pause():play();
+  $("#step").onclick=()=>{ pause(); stepForward(); };
+  $("#reset").onclick=reset;
+  $("#spd").oninput=e=>{ speed=2600+1500-(+e.target.value); /* invert: right=fast */ speed=3200-(+e.target.value); };
+  $("#ask").onclick=doAsk; $("#q").addEventListener("keydown",e=>{ if(e.key==="Enter") doAsk(); });
+  function doAsk(){ const q=$("#q").value.trim(); if(!q) return; addMsg("user","User · query",q);
+    lightAgents(["Retriever","Reranker","Answerer"],"<b>Retrieve</b> → rerank → answer");
+    const res=retrieve(tokens(q)); setTimeout(()=>showAnswer(null,res), reduce?0:600); $("#q").value=""; }
+
+  // ---- force-directed render ----
+  function color(m){
+    if(m.kind==="entity") return "rgba(120,127,170,A)";
+    if(m.valid===false) return "rgba(110,114,140,A)";
+    if(m.hot) return "rgba(240,180,84,A)";
+    if(m.kind==="fact") return "rgba(70,224,192,A)";
+    return "rgba(124,132,200,A)"; // episodic
+  }
+  function nodes(){ return mem.concat([...ents.values()]); }
+  function physics(){
+    const ns=nodes();
+    for(const n of ns){ n.vx*=0.85; n.vy*=0.85; n.vx+=(W/2-n.x)*0.0009; n.vy+=(H/2-n.y)*0.0009; }
+    for(let i=0;i<ns.length;i++){ for(let j=i+1;j<ns.length;j++){ const a=ns[i],b=ns[j];
+      let dx=a.x-b.x, dy=a.y-b.y, d=Math.hypot(dx,dy)||1; if(d<140){ const f=(140-d)/d*0.04; a.vx+=dx*f; a.vy+=dy*f; b.vx-=dx*f; b.vy-=dy*f; } } }
+    for(const e of edges){ const a=e.a,b=e.b; let dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy)||1; const f=(d-70)*0.008; a.vx+=dx/d*f; a.vy+=dy/d*f; b.vx-=dx/d*f; b.vy-=dy/d*f; }
+    for(const n of ns){ if(!reduce){ n.x+=n.vx; n.y+=n.vy; } n.x=Math.max(20,Math.min(W-20,n.x)); n.y=Math.max(20,Math.min(H-20,n.y));
+      const tr = n.kind==="entity"?5: 5+10*strength(n); n.r += (tr-n.r)*0.12; n.alpha += ((n.valid===false?0.5: (n.kind==="entity"?0.6: (0.35+0.65*strength(n)))) - n.alpha)*0.12; }
+  }
+  function render(){
+    physics(); ctx.clearRect(0,0,W,H);
+    // edges
+    for(const e of edges){ const hot = e.a.hot||e.b.hot; ctx.strokeStyle = hot? "rgba(240,180,84,0.5)":"rgba(70,224,192,0.16)"; ctx.lineWidth=hot?1.3:0.7;
+      ctx.beginPath(); ctx.moveTo(e.a.x,e.a.y); ctx.lineTo(e.b.x,e.b.y); ctx.stroke(); }
+    // nodes
+    for(const n of nodes()){
+      const a=Math.max(0,Math.min(1,n.alpha));
+      if(n.hot){ ctx.beginPath(); ctx.arc(n.x,n.y,n.r+7,0,6.2832); ctx.fillStyle="rgba(240,180,84,0.14)"; ctx.fill(); }
+      ctx.beginPath(); ctx.arc(n.x,n.y,n.r,0,6.2832);
+      if(n.valid===false){ ctx.fillStyle="rgba(40,42,60,"+a+")"; ctx.fill(); ctx.setLineDash([3,3]); ctx.strokeStyle="rgba(140,144,170,"+a+")"; ctx.lineWidth=1; ctx.stroke(); ctx.setLineDash([]); }
+      else { ctx.fillStyle=color(n).replace("A",a); ctx.fill(); }
+      if(n.kind==="entity"){ ctx.fillStyle="rgba(170,175,205,"+(a*0.9)+")"; ctx.font="10px "+getComputedStyle(document.body).getPropertyValue("--mono"); ctx.fillText(n.label, n.x+8, n.y+3); }
+    }
+    requestAnimationFrame(render);
+  }
+
+  // hover tooltip
+  cvs.addEventListener("mousemove", e=>{
+    const r=cvs.getBoundingClientRect(); const mx=e.clientX-r.left, my=e.clientY-r.top;
+    let hit=null; for(const n of nodes()){ if(Math.hypot(n.x-mx,n.y-my) < n.r+5){ hit=n; break; } }
+    if(hit){ tip.style.opacity=1; tip.style.left=Math.min(mx+14,r.width-250)+"px"; tip.style.top=(my+14)+"px";
+      const kind = hit.kind==="entity"?"entity": hit.valid===false?"tombstoned fact": hit.kind;
+      tip.innerHTML='<span class="k">'+kind+'</span>'+ escapeHtml(hit.label||hit.text) + (hit.kind!=="entity"?'<br><span style="color:var(--dim);font-family:var(--mono);font-size:10px">retention '+Math.round(100*(hit.retention??1))+'% · imp '+(hit.imp??0).toFixed(2)+'</span>':''); }
+    else tip.style.opacity=0;
+  });
+  cvs.addEventListener("mouseleave",()=>tip.style.opacity=0);
+
+  size(); reset(); render();
+})();
+</script>
