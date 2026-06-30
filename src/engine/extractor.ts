@@ -23,7 +23,12 @@ Rules:
 - PRESERVE CONCRETE SPECIFICS verbatim: numbers, durations, dates, names, places, titles,
   degrees, amounts (e.g. "45 minutes", "Business Administration", "every 90 days"). These are
   exactly what questions ask about — never generalize them away.
-- Extract up to 25 atomic facts; favour concrete personal details over generic statements.`;
+- Extract up to 25 atomic facts; favour concrete personal details over generic statements.
+- Also emit "triples": atomic (subject, relation, object) statements capturing the fact's
+  relations, e.g. {"s":"user","r":"graduated with","o":"Business Administration"}. Resolve
+  pronouns to the noun (no "he"/"it"/"they"). Omit if none apply.
+- If the fact refers to a time/date, emit "validAt": an ISO date (YYYY-MM-DD) or a relative
+  phrase ("last week", "in 2019") = WHEN THE FACT BECAME TRUE (not now); else null.`;
 
 /** Cap on input length fed to the extractor — real sessions can be huge. */
 const MAX_INPUT_CHARS = 6000;
@@ -69,6 +74,10 @@ export async function extractMemories(
       targetId: m.targetId,
       importance: clamp01(m.importance ?? 0.5),
       entities: Array.isArray(m.entities) ? m.entities : [],
+      triples: Array.isArray(m.triples)
+        ? m.triples.filter((t) => t && t.s && t.o).map((t) => ({ s: String(t.s), r: String(t.r ?? "rel"), o: String(t.o) }))
+        : [],
+      validAt: typeof m.validAt === "string" ? m.validAt : null,
     }));
 }
 

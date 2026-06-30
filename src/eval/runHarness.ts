@@ -87,13 +87,20 @@ interface Row {
   tokens: number;
 }
 
-/** Episodic layer: index every turn verbatim (embed-only). High recall, no extraction LLM. */
+/** Episodic layer: index every turn verbatim (embed-only). High recall, no extraction LLM.
+ *  Per-session so each memory gets that session's date as its valid-from (bi-temporal). */
 async function ingestRaw(agent: MemoryAgent, instance: LongMemInstance): Promise<number> {
-  const turns: string[] = [];
-  for (const session of instance.haystack_sessions) {
-    for (const t of session) turns.push(`${t.role}: ${t.content}`);
+  let stored = 0;
+  for (let si = 0; si < instance.haystack_sessions.length; si++) {
+    const turns = instance.haystack_sessions[si]!.map((t) => `${t.role}: ${t.content}`);
+    if (!turns.length) continue;
+    stored += await agent.rememberRaw(turns, {
+      qid: instance.question_id,
+      layer: "episodic",
+      sessionDate: instance.haystack_dates?.[si],
+    });
   }
-  return agent.rememberRaw(turns, { qid: instance.question_id, layer: "episodic" });
+  return stored;
 }
 
 /** Chars per extraction call — CHUNK long sessions instead of truncating (the bug that
@@ -102,7 +109,8 @@ const EXTRACT_CHUNK_CHARS = 5500;
 
 /** Semantic layer: LLM-extract consolidated facts per session, chunking long sessions. */
 async function ingestExtract(agent: MemoryAgent, instance: LongMemInstance): Promise<void> {
-  for (const session of instance.haystack_sessions) {
+  for (let si = 0; si < instance.haystack_sessions.length; si++) {
+    const session = instance.haystack_sessions[si]!;
     const text = session.map((t) => `${t.role}: ${t.content}`).join("\n").trim();
     if (!text) continue;
     for (let i = 0; i < text.length; i += EXTRACT_CHUNK_CHARS) {
@@ -110,6 +118,7 @@ async function ingestExtract(agent: MemoryAgent, instance: LongMemInstance): Pro
         await agent.remember(text.slice(i, i + EXTRACT_CHUNK_CHARS), {
           qid: instance.question_id,
           layer: "semantic",
+          sessionDate: instance.haystack_dates?.[si],
         });
       } catch {
         // skip a chunk that fails to ingest rather than abort

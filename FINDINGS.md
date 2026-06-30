@@ -5,6 +5,23 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F8 — Faithful extraction wired to the graph + valid-time write-path 🔌
+
+**Layer:** the write path now connects extraction → KG → temporal. The extractor emits, per fact:
+`triples` (s,r,o for the knowledge graph) and `validAt` (when the fact became true), and is
+prompted to **preserve concrete specifics** (degrees, durations, amounts — our #1 coverage failure
+in F1). `memoryAgent.remember` resolves `validFrom` from the **session date** (threaded from the
+harness's `haystack_dates`), sets `valid:true`, and feeds triples to `graph.addTriples`. Episodic
+raw memories also get the session date as `validFrom`.
+
+**Status:** ✅ wired + typechecks; full offline suite green; mock e2e runs without crash (empty
+triples → graceful degrade to entity-only behavior). **Caveat:** extraction *quality* (do the LLM
+triples/validAt/specifics actually improve recall?) is **untested** — needs provider quota. This
+commit makes the data flow correct so the moment quota returns, the graph + temporal layers are fed
+real structure.
+
+---
+
 ## F7 — Bi-temporal valid-time answers knowledge-update AND point-in-time from one store ✅
 
 **Layer:** `src/engine/temporal.ts` (Zep/Graphiti-style). A fact that changes

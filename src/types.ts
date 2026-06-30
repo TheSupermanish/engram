@@ -54,6 +54,11 @@ export interface ExtractionResult {
   targetId?: string;
   importance?: number;
   entities?: string[];
+  /** Atomic (subject, relation, object) triples for the knowledge graph (HippoRAG). */
+  triples?: { s: string; r: string; o: string }[];
+  /** When the fact became true — ISO date, relative phrase, or null. Resolved to validFrom
+   *  against the session date in the agent (only it knows the turn's date). */
+  validAt?: string | null;
 }
 
 /** A memory returned from retrieval, with its computed ranking score. */

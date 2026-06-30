@@ -32,6 +32,14 @@ import { routeQuery } from "./router.js";
 import type { Reranker } from "./reranker.js";
 import { MemoryGraph } from "./graph.js";
 
+/** Parse a date-ish value (ISO or anything Date.parse understands) to ms, else null.
+ *  Relative phrases ("last week") aren't resolved here → null → caller falls back to session time. */
+function parseDate(v: unknown): number | null {
+  if (typeof v !== "string" || !v.trim()) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+}
+
 /** Cheap, LLM-free entity heuristic for raw-indexed memories: proper-noun-ish capitalized
  *  tokens. Gives the graph layer something to link on without an extraction call. */
 function naiveEntities(text: string): string[] {
@@ -101,6 +109,10 @@ export class MemoryAgent {
     }
     if (!writeOps.length) return touched;
 
+    // World/event time for valid-from: the session date (if provided) else ingestion time.
+    const sessionTime = parseDate(meta.sessionDate);
+    const baseTime = sessionTime ?? now;
+
     // Batch-embed every new/updated fact in ONE call (was one call per fact — the main
     // ingestion cost on real haystacks).
     const embeddings = await this.provider.embed(writeOps.map((o) => o.text!));
@@ -109,6 +121,7 @@ export class MemoryAgent {
       const op = writeOps[i]!;
       const embedding = embeddings[i];
       if (!embedding) continue;
+      const validFrom = parseDate(op.validAt) ?? baseTime;
 
       if (op.op === "UPDATE" && op.targetId) {
         const existing = this.store.get(op.targetId);
@@ -118,8 +131,10 @@ export class MemoryAgent {
           existing.importance = op.importance ?? existing.importance;
           existing.entities = op.entities ?? existing.entities;
           existing.lastAccessedAt = now;
+          existing.validFrom = validFrom;
           this.store.upsert(existing);
           this.graph.link(existing.id, existing.entities);
+          this.graph.addTriples(existing.id, op.triples ?? []);
           touched.push(existing);
           continue;
         }
@@ -137,9 +152,13 @@ export class MemoryAgent {
         lastAccessedAt: now,
         accessCount: 0,
         meta,
+        validFrom,
+        validTo: null,
+        valid: true,
       };
       this.store.upsert(memory);
       this.graph.link(memory.id, memory.entities);
+      this.graph.addTriples(memory.id, op.triples ?? []);
       touched.push(memory);
     }
 
@@ -231,6 +250,7 @@ export class MemoryAgent {
    */
   async rememberRaw(texts: string[], meta: Record<string, unknown> = {}): Promise<number> {
     const now = this.clock();
+    const validFrom = parseDate(meta.sessionDate) ?? now; // world-time of this session
     const clean = texts.map((t) => t.trim()).filter((t) => t.length > 0);
     let stored = 0;
     const BATCH = 10; // DashScope embedding input-array cap
@@ -258,6 +278,9 @@ export class MemoryAgent {
           lastAccessedAt: now,
           accessCount: 0,
           meta,
+          validFrom,
+          validTo: null,
+          valid: true,
         };
         this.store.upsert(memory);
         this.graph.link(memory.id, entities);
