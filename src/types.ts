@@ -28,6 +28,18 @@ export interface Memory {
   accessCount: number;
   /** Free-form provenance (session id, user id, source turn). */
   meta: Record<string, unknown>;
+
+  // --- Bi-temporal valid window (Zep/Graphiti). All optional → legacy memories & the eval
+  //     cache still load. WORLD/EVENT time the fact was true, distinct from createdAt (ingestion).
+  /** When the fact became true in the world (ms). null => always-valid / unknown. */
+  validFrom?: number | null;
+  /** When the fact stopped being true (ms). null => still valid. */
+  validTo?: number | null;
+  /** false => superseded/tombstoned by a newer contradicting fact. Kept queryable for
+   *  "what was true before X" — NOT deleted. Defaults to true. */
+  valid?: boolean;
+  /** Id of the memory that superseded this one (provenance for knowledge-update). */
+  supersededBy?: string;
 }
 
 /** The operation the extractor decided to apply for a candidate fact. */

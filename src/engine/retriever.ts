@@ -16,6 +16,7 @@ import { cosine, type VectorStore } from "../store/vectorStore.js";
 import type { Reranker } from "./reranker.js";
 import type { MemoryGraph } from "./graph.js";
 import { bm25ScoreMap } from "./bm25.js";
+import { filterTemporal } from "./temporal.js";
 import { scoreMemory } from "./scorer.js";
 
 export interface RetrieveOptions {
@@ -27,6 +28,9 @@ export interface RetrieveOptions {
   useRerank: boolean;
   /** Expand the candidate set via graph neighbours before ranking (set by the router). */
   useGraph: boolean;
+  /** Bi-temporal anchor (set by the router): a world-time for point-in-time questions, or
+   *  "latest" for knowledge-update/now questions. Undefined → no temporal filtering. */
+  tQuery?: number | "latest";
   weights: ScoringWeights;
 }
 
@@ -64,7 +68,7 @@ export async function retrieve(
     return { selected: [], ranked: [], tokensUsed: 0, reranked: false, graphExpanded: 0 };
   }
 
-  const candidates = store.search(queryVec, opts.candidates);
+  let candidates = store.search(queryVec, opts.candidates);
 
   // Multi-signal retrieval (Mem0-style): add BM25 keyword candidates. Vector search alone
   // ranks content-free filler ("Thank you") near real facts and can miss exact-term matches;
@@ -98,6 +102,13 @@ export async function retrieve(
       have.add(id);
       graphExpanded++;
     }
+  }
+
+  // Bi-temporal filter: drop facts out of scope for the query's time anchor (point-in-time
+  // or latest). Facts with no temporal info always pass — we only remove positive out-of-scope.
+  if (opts.tQuery !== undefined) {
+    const keep = new Set(filterTemporal(candidates.map((c) => c.memory), opts.tQuery).map((m) => m.id));
+    candidates = candidates.filter((c) => keep.has(c.memory.id));
   }
 
   // Relevance signal: cross-encoder rerank (accurate) or cosine→[0,1] (fast).

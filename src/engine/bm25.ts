@@ -5,8 +5,18 @@
  * containing "Business Administration degree" and drops content-free turns.
  */
 
+// Function words carry no retrieval signal and, in a small corpus, IDF doesn't down-weight
+// them enough — a query for "...based IN?" must not match every memory containing "in".
+const STOPWORDS = new Set(
+  ("a an the this that these those of in on at to for with by from as is are was were be been being " +
+    "do does did have has had i you he she it we they my your his her its our their me him them " +
+    "what when where who whom which why how and or but if then than so not no yes of off out up " +
+    "about into over under again here there all any both each more most other some such only own same " +
+    "can will just should now also based").split(/\s+/)
+);
+
 function tokenize(s: string): string[] {
-  return s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  return (s.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((t) => t.length > 1 && !STOPWORDS.has(t));
 }
 
 export interface BM25Doc {

@@ -5,6 +5,28 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F7 — Bi-temporal valid-time answers knowledge-update AND point-in-time from one store ✅
+
+**Layer:** `src/engine/temporal.ts` (Zep/Graphiti-style). A fact that changes
+("lives in Berlin" → "lives in Munich") is stored as two facts with valid windows; the older one
+is **tombstoned (valid=false) and window-closed, never deleted**.
+
+**Evidence (`npm run test:temporal`, deterministic):** 9/9. From the same store:
+point-in-time `@t2 → Berlin`, `@t4 → Munich`; latest `→ Munich`; Berlin still queryable for
+"what was true before". Wired into the retriever as an optional `tQuery` filter (number =
+point-in-time, "latest" = current); facts with no temporal info always pass (filter only removes
+*positive* out-of-scope), so it's a safe additive layer. Router wiring of `tQuery` is a later commit.
+
+**Bonus finding:** the graph test caught that BM25 was matching the stopword "in" ("based **in**" ↔
+"headquartered **in** Berlin"), surfacing facts on function words. Added stopword filtering to
+`bm25.ts` — a real retrieval-quality fix the regression test surfaced.
+
+**Status:** ✅ logic validated offline. **Caveat:** the *write-side* (LLM contradiction detection
+to decide WHEN to invalidate, + resolving session dates into `validFrom`) needs the extraction layer
++ provider quota; only the read-side filter + `invalidate()` are tested here.
+
+---
+
 ## F6 — Vanilla PPR OVER-SMOOTHS in the realistic regime; mitigation does NOT rescue it ⚠️ (kill-level)
 
 **Context:** Round-2 critic showed F5's "win" was an artifact of *off-path* hub topology. Built the

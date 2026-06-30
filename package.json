@@ -13,6 +13,7 @@
     "test:graph": "tsx src/eval/graphTest.ts",
     "test:ppr": "tsx src/eval/pprTest.ts",
     "test:forget": "tsx src/eval/forgetTest.ts",
+    "test:temporal": "tsx src/eval/temporalTest.ts",
     "verify": "tsx src/eval/verify.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc"
