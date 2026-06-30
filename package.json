@@ -16,7 +16,9 @@
     "test:temporal": "tsx src/eval/temporalTest.ts",
     "verify": "tsx src/eval/verify.ts",
     "typecheck": "tsc --noEmit",
-    "build": "tsc"
+    "build": "tsc",
+    "test:amem": "tsx src/eval/amemTest.ts",
+    "test:mem0": "tsx src/eval/mem0Test.ts"
   },
   "keywords": [
     "memory",

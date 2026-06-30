@@ -5,6 +5,33 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F9 — Faithful paper replications: Mem0 (primary) + A-MEM (baseline) ✅
+
+**Decision (after the "is A-MEM actually best?" challenge):** A-MEM was a *convenience* pick (its
+code was shared), not the best target. For our goal — beat **94.4 on LongMemEval** — the SOTA, and
+the token-efficient one, is **Mem0**. So Mem0 is the primary replication; A-MEM is kept as a
+comparison baseline (it's benchmarked on LoCoMo, ~27 multi-hop F1, and is the *expensive* path:
+2 LLM calls/note).
+
+**Replicated faithfully from the papers (read end-to-end) + reference code:**
+- **Mem0** (`src/mem0/mem0.ts`, arXiv:2504.19413): two-phase pipeline — EXTRACTION φ(P) over a
+  rolling summary + last-m messages, then per-candidate UPDATE via an LLM tool-call choosing
+  ADD/UPDATE/DELETE/NOOP against the top-s similar memories; dense top-k retrieval. m=s=10.
+- **A-MEM** (`src/amem/amem.ts`, arXiv:2502.12110): note construction (LLM keywords/context/tags),
+  enhanced embedding `e=enc(concat(c,K,G,X))`, link generation (cosine top-k → LLM links), memory
+  evolution (LLM updates neighbours), retrieval (cosine top-k + linked).
+
+**Evidence (deterministic stub-LLM tests, no quota):**
+- `npm run test:mem0` — **7/7**: ADD → UPDATE (Berlin→Munich, store stays 1) → ADD → NOOP (dup) →
+  DELETE (contradiction) → retrieval returns the updated memory.
+- `npm run test:amem` — **7/7**: K/G/X populated, links created, neighbour tags evolved, retrieval correct.
+
+**Status:** ✅ mechanics verified. **Caveat:** these prove the *algorithms* run correctly; reproducing
+the papers' *accuracy* (Mem0's LOCOMO ~67% / the blog's LongMemEval 94.4) needs a real LLM run —
+gated on provider quota. That reproduction is the next step before improving.
+
+---
+
 ## F8 — Faithful extraction wired to the graph + valid-time write-path 🔌
 
 **Layer:** the write path now connects extraction → KG → temporal. The extractor emits, per fact:
