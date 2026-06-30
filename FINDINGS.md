@@ -1,0 +1,131 @@
+# Engineering Findings Log
+
+Running log of rigorously-tested findings (real numbers, adversarially reviewed). Newest first.
+Each entry: **claim → evidence → status → caveat.** Tests are deterministic + offline unless noted.
+
+---
+
+## F6 — Vanilla PPR OVER-SMOOTHS in the realistic regime; mitigation does NOT rescue it ⚠️ (kill-level)
+
+**Context:** Round-2 critic showed F5's "win" was an artifact of *off-path* hub topology. Built the
+adversarial tests it demanded (`npm run test:ppr` Scenario C).
+
+**Evidence (real numbers, designed to break PPR):**
+- **C1 on-path hub** (a chain node `acme` links to 20 distractors): M_C(3-hop answer)=0.00053 <
+  worst distractor=0.00302 → **M_C BURIED**. With the spec's specificity mitigation: 0.00007 vs
+  0.00047 → **still buried** (worse).
+- **C2 seed-is-the-hub** (query entity `user` has 30 distractor edges, the real LongMemEval case):
+  M_C=0.00020 << distractor=0.00644 (**~32× worse**). With specificity: 0.00017 vs 0.00800 → **still
+  buried**.
+
+**Conclusion:** Personalized PageRank, as specified, fails exactly the conditions that dominate real
+multi-session dialogue (high-degree "user"/"I" hubs on the seed/path). The §5.2 specificity-weighting
+mitigation does **not** fix it. F5's positive result only held because the hub was off-path and mass
+was diluted 30-way (an artifact, not discrimination — confirmed by the critic).
+
+**Decision (per `SOTA_ARCHITECTURE.md` §5 kill-gate):** **Do NOT invest further in the L2 graph/PPR
+layer** until a real LongMemEval ablation justifies it. Redirect effort to the cheaper, robust stack
+that the evidence AND Mem0's SOTA both favor: **Mem0 facts + bi-temporal valid-time filter + BM25
+multi-signal retrieval + cross-encoder rerank**. PPR stays behind a default-off flag as an experiment.
+
+**Caveat (the honest limit):** these are *synthetic* graphs. They lower our prior on PPR but cannot
+*definitively* kill it — real graph topology differs, and the true arbiter remains PPR vs.
+wide-vector+cross-encoder on actual LongMemEval multi-session (gated on provider quota). A degree-CAP
+mitigation (drop hub edges entirely) is also untested. But the burden of proof is now on the graph.
+
+---
+
+## F5 — [CORRECTED by F6] PPR "survives" off-path hub — but that was an artifact
+
+**Context:** An adversarial critic (spawned agent) ruled our first PPR test **MISLEADING**: distractors
+sharing no path with the seed are provably 0, so beating them proves *reachability, not
+discrimination*. Real LongMemEval distractors share hub phrases ("user", "I", "work"). It demanded a
+hub-contaminated test + the experiment-7 width-matched control.
+
+**Test (`npm run test:ppr`, Scenario B):** multi-hop chain `alice→acme→berlin→oktoberfest`
+(answer `M_C`, 3 hops) + a `"user"` hub linking the seed's passage to **30 distractors**.
+
+**Evidence (real numbers):**
+- `M_C` (3-hop true answer) = **0.00511** vs worst of 30 hub distractors = **0.00035** → **~14× margin**.
+- Chain `M_B` = 0.02556 also beats all distractors.
+- Width-matched phrase-overlap control **cannot reach `M_C`** (shares no phrase with seed) → PPR
+  surfaces an answer lexical retrieval can't. **6/6 checks pass.**
+
+**Why it works:** the hub's high degree (~61 neighbors) splits incoming mass 30+ ways, so each
+distractor gets tiny mass; the low-degree chain to `M_C` retains more. This only holds **because** the
+PPR bug fixes (below) made mass conservation + degree normalization correct.
+
+**Status:** ✅ validated on synthetic hub graph; the critic's predicted over-smoothing failure did NOT
+materialize after the fixes.
+**Caveat:** still synthetic — clean triples, a single hub, no coref noise. Real-data triple quality and
+multi-hub interference are **untested**; the real proof is a LongMemEval ablation (P2 vs width-matched
+rerank) once provider quota returns.
+
+---
+
+## F4 — Three correctness bugs in the PageRank implementation (found by critic, fixed)
+
+**Evidence + fixes (`src/engine/graph.ts pageRank`):**
+1. **Forced per-iteration L1 renormalization** corrupted the stationary distribution and the
+   convergence test (the absolute scores were artifacts). → **Removed**; replaced with standard
+   mass-conserving iteration.
+2. **Dangling-node mass silently vanished** (nodes with no out-edges). → **Fixed**: dangling mass is
+   redistributed over the reset vector each iteration.
+3. **Duplicate edges double-weighted** a phrase that is both a linked entity AND a triple endpoint. →
+   **Fixed**: adjacency is now a deduped `Map<node, Map<nbr, weight>>` (max).
+
+**Status:** ✅ fixed; mass conservation verified (teleport `d` + propagated `(1-d)` = 1). Re-ran F5 on
+the corrected code.
+
+---
+
+## F3 — Forgetting decay was mis-calibrated (hours, not days)
+
+**Claim under test:** important/reinforced memories persist; trivial unused ones decay and get archived.
+
+**Evidence (`npm run test:forget`):** original `R = exp(-Δt/S)` used **hours**, so a *critical* memory
+hit retention ≈ 0 within a day and the 7-day sweep archived **everything** (critical + reinforced
+included) — 2/6 behavioral checks failed; critical@7d = 0.0000.
+
+**Fix:** time constant changed to **days** (`src/engine/forgetting.ts`). New curve:
+trivial `0.98→0.61→0.03→0.00` (1h/1d/7d/30d), critical `0.996→0.91→0.51→0.057`. **6/6 pass**;
+critical@7d = 0.51. Sweep now keeps critical+reinforced, archives trivial-unused.
+
+**Status:** ✅ fixed + tested.
+**Caveat:** `S` constants (importanceWeight 10, reinforcePerRecall 1.5) are still hand-set; should be
+tuned against the LongMemEval ablation (P5).
+
+---
+
+## F2 — Plain raw-RAG ranks filler over facts (why "agentic memory ≠ RAG")
+
+**Evidence (live Gemini, real LongMemEval instance):** for "What degree did I graduate with?", raw-turn
+indexing ranked **"Thank you" / "You're welcome"** at the top (score ~5.5). Pure vector retrieval over
+raw turns is not competitive.
+
+**Response:** added **BM25 multi-signal retrieval** (`src/engine/bm25.ts`, Mem0-style) fusing keyword
+overlap with vector cosine — content-free filler has no query-term overlap and drops.
+**Status:** ⚠️ shipped + mechanism confirmed (ranking shifted off filler); per-instance accuracy still
+gated on the semantic-extraction layer (some answers are ABSENT from the store entirely — a coverage,
+not ranking, problem) and on a non-throttled provider.
+
+---
+
+## F1 — Raw episodic indexing is a real recall floor (0% → 50%)
+
+**Evidence (live Gemini, 2 real LongMemEval instances):** extraction-only path scored 0/2 (answers
+dropped at extraction, `gold-in-store: ABSENT`). Adding verbatim raw-turn indexing recovered the
+commute question → **1/2 (50%)**.
+**Status:** ✅ confirmed on real data (tiny N). Establishes the episodic layer as the recall safety net
+under the semantic/graph layers.
+**Caveat:** N=2; Gemini embeddings are QPS-throttled (p95 13s/query) — a poor harness for volume. Real
+numbers need Qwen (rate-limited, awaiting coupon) or higher Vertex quota.
+
+---
+
+## Open / pending
+- Full LongMemEval ablation (`raw → +semantic → +graph/PPR → +temporal → +reflection → +forgetting`)
+  is **gated on provider quota**. This is the only thing that converts these component-level findings
+  into a defensible headline accuracy number.
+- Experiment-7 on real data: does PPR beat a width-matched reranker on `multi-session`? If not, drop L2
+  (per `SOTA_ARCHITECTURE.md` §5 kill-decision).

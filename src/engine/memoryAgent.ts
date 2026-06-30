@@ -1,0 +1,269 @@
+/**
+ * MemoryAgent — orchestrates the write path (remember) and read path (recall).
+ *
+ * This is the v0 surface the rest of the system (and the eval harness) builds on:
+ *   - remember(turn): extract atomic facts -> ADD/UPDATE/DELETE/NOOP -> embed + store.
+ *   - recall(query):  vector candidates -> re-rank -> pack to token budget; reinforce hits.
+ *   - forget():       Ebbinghaus sweep, archiving low-retention memories.
+ *
+ * Tiering (working/short/mid/long-term) and the selective graph layer land in v1 behind
+ * these same methods (design doc §4.1, §6).
+ */
+
+import { randomUUID } from "node:crypto";
+import type { Provider } from "../providers/provider.js";
+import type { Memory, ScoringWeights } from "../types.js";
+import { DEFAULT_WEIGHTS } from "../types.js";
+import { InMemoryVectorStore, type VectorStore } from "../store/vectorStore.js";
+import { extractMemories } from "./extractor.js";
+import {
+  retrieve,
+  formatForContext,
+  type RetrieveOptions,
+  type RetrievalResult,
+} from "./retriever.js";
+import {
+  DEFAULT_FORGETTING,
+  reinforce,
+  sweep,
+  type ForgettingConfig,
+} from "./forgetting.js";
+import { routeQuery } from "./router.js";
+import type { Reranker } from "./reranker.js";
+import { MemoryGraph } from "./graph.js";
+
+/** Cheap, LLM-free entity heuristic for raw-indexed memories: proper-noun-ish capitalized
+ *  tokens. Gives the graph layer something to link on without an extraction call. */
+function naiveEntities(text: string): string[] {
+  const caps = text.match(/\b[A-Z][a-zA-Z]{2,}\b/g) ?? [];
+  return [...new Set(caps.map((s) => s.toLowerCase()))].slice(0, 8);
+}
+
+export interface MemoryAgentConfig {
+  weights?: ScoringWeights;
+  forgetting?: ForgettingConfig;
+  retrieve?: Partial<Omit<RetrieveOptions, "useRerank" | "weights">>;
+  /** Cross-encoder reranker; when present, the router enables it for hard queries. */
+  reranker?: Reranker;
+  /** Injected for testability; defaults to Date.now. */
+  clock?: () => number;
+}
+
+export class MemoryAgent {
+  private store: VectorStore;
+  private graph = new MemoryGraph();
+  private archive: Memory[] = [];
+  private weights: ScoringWeights;
+  private forgetting: ForgettingConfig;
+  private base: { tokenBudget: number; candidates: number };
+  private reranker?: Reranker;
+  private clock: () => number;
+
+  constructor(
+    private provider: Provider,
+    cfg: MemoryAgentConfig = {},
+    store: VectorStore = new InMemoryVectorStore()
+  ) {
+    this.store = store;
+    this.weights = cfg.weights ?? DEFAULT_WEIGHTS;
+    this.forgetting = cfg.forgetting ?? DEFAULT_FORGETTING;
+    this.reranker = cfg.reranker;
+    this.clock = cfg.clock ?? Date.now;
+    this.base = {
+      tokenBudget: cfg.retrieve?.tokenBudget ?? 512,
+      candidates: cfg.retrieve?.candidates ?? 20,
+    };
+  }
+
+  /** Write path. Returns the memories created/updated this turn. */
+  async remember(turn: string, meta: Record<string, unknown> = {}): Promise<Memory[]> {
+    const now = this.clock();
+
+    // Find existing memories related to this turn so the extractor can UPDATE/DELETE them.
+    // Keep the write path fast: no reinforcement, no rerank.
+    const related = (await this.recall(turn, { reinforce: false, route: false })).selected.map(
+      (s) => s.memory
+    );
+
+    const ops = await extractMemories(this.provider, turn, related);
+    const touched: Memory[] = [];
+
+    // Apply DELETEs immediately; collect ADD/UPDATE ops needing an embedding.
+    const writeOps = [];
+    for (const op of ops) {
+      if (op.op === "NOOP") continue;
+      if (op.op === "DELETE" && op.targetId) {
+        this.store.delete(op.targetId);
+        this.graph.unlink(op.targetId);
+        continue;
+      }
+      if (op.text) writeOps.push(op);
+    }
+    if (!writeOps.length) return touched;
+
+    // Batch-embed every new/updated fact in ONE call (was one call per fact — the main
+    // ingestion cost on real haystacks).
+    const embeddings = await this.provider.embed(writeOps.map((o) => o.text!));
+
+    for (let i = 0; i < writeOps.length; i++) {
+      const op = writeOps[i]!;
+      const embedding = embeddings[i];
+      if (!embedding) continue;
+
+      if (op.op === "UPDATE" && op.targetId) {
+        const existing = this.store.get(op.targetId);
+        if (existing) {
+          existing.text = op.text!;
+          existing.embedding = embedding;
+          existing.importance = op.importance ?? existing.importance;
+          existing.entities = op.entities ?? existing.entities;
+          existing.lastAccessedAt = now;
+          this.store.upsert(existing);
+          this.graph.link(existing.id, existing.entities);
+          touched.push(existing);
+          continue;
+        }
+      }
+
+      // ADD (or UPDATE whose target vanished).
+      const memory: Memory = {
+        id: randomUUID(),
+        text: op.text!,
+        embedding,
+        entities: op.entities ?? [],
+        importance: op.importance ?? 0.5,
+        strength: 0,
+        createdAt: now,
+        lastAccessedAt: now,
+        accessCount: 0,
+        meta,
+      };
+      this.store.upsert(memory);
+      this.graph.link(memory.id, memory.entities);
+      touched.push(memory);
+    }
+
+    return touched;
+  }
+
+  /**
+   * Read path. The router picks the retrieval strategy per query (fast vector-only for simple
+   * lookups; widen + rerank for multi-hop/temporal).
+   *   - reinforce=false: don't strengthen memories (for internal lookups).
+   *   - route=false: force the fast path, no rerank (used by the write-path related-lookup).
+   */
+  async recall(
+    query: string,
+    opts: { reinforce?: boolean; route?: boolean } = {}
+  ): Promise<RetrievalResult & { kind: string }> {
+    const now = this.clock();
+    const decision =
+      opts.route === false
+        ? { kind: "simple" as const, ...this.base, useRerank: false, useGraph: false }
+        : routeQuery(query, this.base);
+
+    const result = await retrieve(
+      this.provider,
+      this.store,
+      query,
+      now,
+      {
+        tokenBudget: decision.tokenBudget,
+        candidates: decision.candidates,
+        useRerank: decision.useRerank,
+        useGraph: decision.useGraph,
+        weights: this.weights,
+      },
+      this.reranker,
+      this.graph
+    );
+
+    if (opts.reinforce !== false) {
+      for (const sm of result.selected) reinforce(sm.memory, now);
+    }
+    return { ...result, kind: decision.kind };
+  }
+
+  /** Convenience: the memory block to inject into a prompt. */
+  async recallContext(query: string): Promise<string> {
+    const result = await this.recall(query);
+    return formatForContext(result.selected);
+  }
+
+  /** Run a forgetting sweep; archived memories are removed from the active store. */
+  forget(): { archived: number } {
+    const now = this.clock();
+    const ids = sweep(this.store.all(), now, this.forgetting);
+    for (const id of ids) {
+      const m = this.store.get(id);
+      if (m) {
+        this.archive.push(m);
+        this.store.delete(id);
+        this.graph.unlink(id);
+      }
+    }
+    return { archived: ids.length };
+  }
+
+  stats() {
+    return { active: this.store.size(), archived: this.archive.length, graph: this.graph.stats() };
+  }
+
+  /** For eval/diagnostics only: all active memories. */
+  allMemories(): Memory[] {
+    return this.store.all();
+  }
+
+  /** Load pre-extracted memories directly (bypasses the LLM write path) — used by the eval
+   *  cache so ranking/retrieval experiments don't re-spend tokens re-ingesting haystacks. */
+  import(memories: Memory[]): void {
+    for (const m of memories) {
+      this.store.upsert(m);
+      this.graph.link(m.id, m.entities);
+    }
+  }
+
+  /**
+   * High-recall raw indexing: store texts verbatim as memories (embed-only, NO extractor LLM
+   * call). This guarantees the answer-bearing sentence is retrievable even when LLM extraction
+   * would have dropped or compressed it. Embeds in batches to stay within API limits.
+   * Extraction/consolidation can layer on top of this — it is not a replacement for memory.
+   */
+  async rememberRaw(texts: string[], meta: Record<string, unknown> = {}): Promise<number> {
+    const now = this.clock();
+    const clean = texts.map((t) => t.trim()).filter((t) => t.length > 0);
+    let stored = 0;
+    const BATCH = 10; // DashScope embedding input-array cap
+    for (let i = 0; i < clean.length; i += BATCH) {
+      const chunk = clean.slice(i, i + BATCH);
+      let embeddings: number[][];
+      try {
+        embeddings = await this.provider.embed(chunk);
+      } catch {
+        continue; // skip a failed batch rather than abort
+      }
+      for (let j = 0; j < chunk.length; j++) {
+        const embedding = embeddings[j];
+        const text = chunk[j]!;
+        if (!embedding) continue;
+        const entities = naiveEntities(text);
+        const memory: Memory = {
+          id: randomUUID(),
+          text,
+          embedding,
+          entities,
+          importance: 0.5,
+          strength: 0,
+          createdAt: now,
+          lastAccessedAt: now,
+          accessCount: 0,
+          meta,
+        };
+        this.store.upsert(memory);
+        this.graph.link(memory.id, entities);
+        stored++;
+      }
+    }
+    return stored;
+  }
+}

@@ -1,0 +1,63 @@
+/**
+ * Picks a provider from env. Falls back to the offline MockProvider when QwenCloud creds
+ * are absent (or MEMORY_PROVIDER=mock), so the demo and tests always run.
+ */
+
+import type { Provider } from "./provider.js";
+import { MockProvider } from "./provider.js";
+import { QwenProvider } from "./qwen.js";
+import { GeminiVertexProvider } from "./gemini.js";
+import { NoopReranker, QwenReranker, type Reranker } from "../engine/reranker.js";
+
+export function makeProvider(): { provider: Provider; reranker?: Reranker; name: string } {
+  const forced = process.env.MEMORY_PROVIDER;
+
+  // Gemini-on-Vertex — testing provider while Qwen quota recovers. No rerank API, so the
+  // retriever falls back to cosine relevance (reranker undefined).
+  if (forced === "gemini") {
+    return {
+      provider: new GeminiVertexProvider({
+        project: process.env.GEMINI_PROJECT ?? "gemini-cli-manish-mac-mini",
+        location: process.env.GEMINI_LOCATION ?? "global",
+        chatModel: process.env.GEMINI_CHAT_MODEL ?? "gemini-2.5-flash",
+        embedModel: process.env.GEMINI_EMBED_MODEL ?? "gemini-embedding-001",
+        embedDim: Number(process.env.GEMINI_EMBED_DIM ?? 768),
+      }),
+      reranker: undefined,
+      name: "gemini",
+    };
+  }
+
+  const apiKey = process.env.QWEN_API_KEY;
+  const baseUrl = process.env.QWEN_BASE_URL;
+
+  if (forced === "mock" || !apiKey || !baseUrl) {
+    return { provider: new MockProvider(), reranker: new NoopReranker(), name: "mock" };
+  }
+
+  // Failover chain — each free-tier model has its own 1M-token quota. Override with
+  // QWEN_CHAT_MODELS (comma-separated). Order = preferred → fallback.
+  const chatModels = (
+    process.env.QWEN_CHAT_MODELS ??
+    "qwen-flash,qwen-turbo,qwen-plus,qwen-max,qwen3-max-2025-09-23"
+  )
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  return {
+    provider: new QwenProvider({
+      apiKey,
+      baseUrl,
+      chatModel: chatModels[0] ?? "qwen-flash-2025-07-28",
+      chatModels,
+      embedModel: process.env.QWEN_EMBED_MODEL ?? "text-embedding-v4",
+      embedDim: Number(process.env.QWEN_EMBED_DIM ?? 1024),
+    }),
+    reranker: new QwenReranker({
+      apiKey,
+      model: process.env.QWEN_RERANK_MODEL ?? "qwen3-rerank",
+    }),
+    name: "qwen",
+  };
+}

@@ -1,0 +1,77 @@
+[
+  {
+    "question_id": "sample_pref_1",
+    "question_type": "single-session-preference",
+    "question": "Given my stated preferences, what programming language should you recommend for my new backend service?",
+    "answer": "TypeScript",
+    "question_date": "2026/06/29",
+    "haystack_sessions": [
+      [
+        { "role": "user", "content": "I strongly prefer TypeScript over Python for all product code.", "has_answer": true },
+        { "role": "assistant", "content": "Got it, I'll default to TypeScript for your projects." }
+      ],
+      [
+        { "role": "user", "content": "The weather in Tokyo has been rainy this week." },
+        { "role": "assistant", "content": "Rainy season in Tokyo can be persistent." }
+      ]
+    ]
+  },
+  {
+    "question_id": "sample_multi_1",
+    "question_type": "multi-session",
+    "question": "What is the name of my project and what is its main goal?",
+    "answer": "The project is a memory agent (MemoryAgent) and its goal is to be the best and fastest.",
+    "question_date": "2026/06/29",
+    "haystack_sessions": [
+      [
+        { "role": "user", "content": "We're building a memory agent for a competition.", "has_answer": true }
+      ],
+      [
+        { "role": "user", "content": "Our main goal is to make it the best and the fastest one out there.", "has_answer": true }
+      ]
+    ]
+  },
+  {
+    "question_id": "sample_update_1",
+    "question_type": "knowledge-update",
+    "question": "Which vector database am I currently using?",
+    "answer": "Qdrant",
+    "question_date": "2026/06/29",
+    "haystack_sessions": [
+      [
+        { "role": "user", "content": "For now I'm storing vectors in a simple in-memory store." }
+      ],
+      [
+        { "role": "user", "content": "Update: we migrated off the in-memory store, we're using Qdrant now.", "has_answer": true }
+      ]
+    ]
+  },
+  {
+    "question_id": "sample_temporal_1",
+    "question_type": "temporal-reasoning",
+    "question": "Did I join the Tokyo startup before or after I learned Rust?",
+    "answer": "Before — joined the startup in 2021, learned Rust in 2023.",
+    "question_date": "2026/06/29",
+    "haystack_sessions": [
+      [
+        { "role": "user", "content": "I joined my current startup in Tokyo back in 2021.", "has_answer": true }
+      ],
+      [
+        { "role": "user", "content": "I finally picked up Rust in 2023.", "has_answer": true }
+      ]
+    ]
+  },
+  {
+    "question_id": "sample_abs_1_abs",
+    "question_type": "single-session-user",
+    "question": "What is my spouse's first name?",
+    "answer": "No information available.",
+    "question_date": "2026/06/29",
+    "haystack_sessions": [
+      [
+        { "role": "user", "content": "I had a great coffee this morning." },
+        { "role": "assistant", "content": "Nice way to start the day!" }
+      ]
+    ]
+  }
+]

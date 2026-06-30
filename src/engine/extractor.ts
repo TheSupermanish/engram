@@ -1,0 +1,86 @@
+/**
+ * Extractor: turns a raw conversation turn into atomic memory operations.
+ *
+ * This is the Mem0 write-path pattern (design doc §4.2): an LLM distills salient,
+ * durable facts and decides ADD / UPDATE / DELETE / NOOP against existing memories,
+ * so contradictions overwrite instead of piling up. Runs OFF the hot path (async).
+ */
+
+import type { LLMProvider } from "../providers/provider.js";
+import type { ExtractionResult, Memory } from "../types.js";
+
+const SYSTEM = `You extract durable, atomic memories from conversation.
+Return ONLY JSON: {"memories": [{ "op", "text"?, "targetId"?, "importance"?, "entities"? }]}.
+Rules:
+- op is one of ADD, UPDATE, DELETE, NOOP.
+- ADD a fact only if it is durable and worth remembering across sessions (preferences,
+  identity, decisions, stable facts). Skip pleasantries and transient chatter (NOOP).
+- UPDATE (with targetId) when a new statement revises an existing memory.
+- DELETE (with targetId) when a statement invalidates an existing memory.
+- importance is 0..1 (0.9+ = critical/identity, 0.5 = useful, <0.3 = trivial).
+- entities = key named things mentioned.
+- One memory object per atomic fact. Keep "text" a single self-contained sentence.
+- PRESERVE CONCRETE SPECIFICS verbatim: numbers, durations, dates, names, places, titles,
+  degrees, amounts (e.g. "45 minutes", "Business Administration", "every 90 days"). These are
+  exactly what questions ask about — never generalize them away.
+- Extract up to 25 atomic facts; favour concrete personal details over generic statements.`;
+
+/** Cap on input length fed to the extractor — real sessions can be huge. */
+const MAX_INPUT_CHARS = 6000;
+
+function renderExisting(related: Memory[]): string {
+  if (!related.length) return "(none)";
+  return related.map((m) => `- [${m.id}] ${m.text} (importance ${m.importance})`).join("\n");
+}
+
+export async function extractMemories(
+  llm: LLMProvider,
+  turn: string,
+  relatedExisting: Memory[]
+): Promise<ExtractionResult[]> {
+  const clipped = turn.length > MAX_INPUT_CHARS ? turn.slice(0, MAX_INPUT_CHARS) : turn;
+  const user = `New message:\n"""${clipped}"""\n\nPotentially related existing memories:\n${renderExisting(
+    relatedExisting
+  )}\n\nEmit the memory operations as JSON.`;
+
+  let raw: string;
+  try {
+    raw = await llm.chat(
+      [
+        { role: "system", content: SYSTEM },
+        { role: "user", content: user },
+      ],
+      { temperature: 0.1, json: true }
+    );
+  } catch {
+    return []; // a failed extraction must never crash the run — just store nothing this turn
+  }
+
+  // Parse defensively: a malformed/truncated LLM response must degrade to "no memories",
+  // never throw and abort the whole pipeline.
+  const parsed = tryParseJson(raw) ?? tryParseJson(raw.match(/\{[\s\S]*\}/)?.[0] ?? "") ?? {};
+  const memories: ExtractionResult[] = Array.isArray(parsed.memories) ? parsed.memories : [];
+
+  return memories
+    .filter((m) => m && typeof m.op === "string")
+    .map((m) => ({
+      op: m.op,
+      text: m.text,
+      targetId: m.targetId,
+      importance: clamp01(m.importance ?? 0.5),
+      entities: Array.isArray(m.entities) ? m.entities : [],
+    }));
+}
+
+function tryParseJson(s: string): { memories?: ExtractionResult[] } | null {
+  if (!s) return null;
+  try {
+    return JSON.parse(s);
+  } catch {
+    return null;
+  }
+}
+
+function clamp01(x: number): number {
+  return Math.max(0, Math.min(1, x));
+}

@@ -1,0 +1,33 @@
+{
+  "name": "engram",
+  "version": "0.1.0",
+  "description": "Engram — a fast, research-grounded persistent memory agent. Tiered extraction + multi-signal retrieval + bi-temporal + Ebbinghaus forgetting, evaluated on LongMemEval.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "demo": "tsx src/index.ts",
+    "probe": "tsx src/probe.ts",
+    "eval": "tsx src/eval/runHarness.ts",
+    "test:graph": "tsx src/eval/graphTest.ts",
+    "test:ppr": "tsx src/eval/pprTest.ts",
+    "test:forget": "tsx src/eval/forgetTest.ts",
+    "verify": "tsx src/eval/verify.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc"
+  },
+  "keywords": [
+    "memory",
+    "agent",
+    "rag",
+    "llm",
+    "qwen"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "tsx": "^4.16.0",
+    "typescript": "^5.5.0"
+  }
+}

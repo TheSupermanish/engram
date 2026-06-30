@@ -1,0 +1,81 @@
+/**
+ * Core domain types for the memory agent.
+ *
+ * Design references (see MEMORY_AGENT_DESIGN.md):
+ *  - Extraction memory with ADD/UPDATE/DELETE/NOOP ops (Mem0).
+ *  - Generative-Agents scoring: relevance + recency-decay + importance + access-freq.
+ *  - Ebbinghaus retention R = exp(-t/S), strength S reinforced on recall (MemoryBank).
+ */
+
+/** A single atomic memory: one fact, distilled from a conversation turn. */
+export interface Memory {
+  id: string;
+  /** Natural-language statement of the fact. */
+  text: string;
+  /** Embedding vector for semantic retrieval. */
+  embedding: number[];
+  /** Salient entities mentioned (used later by the graph layer / routing). */
+  entities: string[];
+  /** Importance score in [0,1], assigned at extraction time. */
+  importance: number;
+  /** Ebbinghaus memory strength S; grows each time the memory is recalled. */
+  strength: number;
+  /** Wall-clock ms when created. */
+  createdAt: number;
+  /** Wall-clock ms of the most recent successful recall (drives recency decay). */
+  lastAccessedAt: number;
+  /** How many times this memory has been retrieved. */
+  accessCount: number;
+  /** Free-form provenance (session id, user id, source turn). */
+  meta: Record<string, unknown>;
+}
+
+/** The operation the extractor decided to apply for a candidate fact. */
+export type MemoryOp = "ADD" | "UPDATE" | "DELETE" | "NOOP";
+
+/** One extraction decision emitted by the LLM extractor. */
+export interface ExtractionResult {
+  op: MemoryOp;
+  /** The fact text (for ADD/UPDATE). */
+  text?: string;
+  /** Target memory id for UPDATE/DELETE. */
+  targetId?: string;
+  importance?: number;
+  entities?: string[];
+}
+
+/** A memory returned from retrieval, with its computed ranking score. */
+export interface ScoredMemory {
+  memory: Memory;
+  score: number;
+  /** Component breakdown, useful for eval/debugging. */
+  components: {
+    relevance: number;
+    recency: number;
+    importance: number;
+    frequency: number;
+  };
+}
+
+/** Weights for the linear ranking score. Tunable; this is what we will auto-tune later. */
+export interface ScoringWeights {
+  relevance: number;
+  recency: number;
+  importance: number;
+  frequency: number;
+  /** Recency decay rate per hour (Generative Agents use ~0.995 => slow decay). */
+  recencyDecayPerHour: number;
+}
+
+/**
+ * Relevance-DOMINANT weights. For factual QA recall, relevance must drive ranking; recency,
+ * importance and frequency are only tie-breakers. (Early equal-weight tuning let a near-constant
+ * recency term — all memories ingested at ~the same time — drown out relevance, surfacing junk.)
+ */
+export const DEFAULT_WEIGHTS: ScoringWeights = {
+  relevance: 6.0,
+  recency: 0.5,
+  importance: 1.0,
+  frequency: 0.3,
+  recencyDecayPerHour: 0.995,
+};
