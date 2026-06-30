@@ -97,7 +97,7 @@
 <div class="app">
   <header>
     <span class="logo">◐ ENGRAM<b>·</b>live</span>
-    <span class="tag">watch a memory form</span>
+    <span class="tag">simulation · local, no live model</span>
     <div class="controls">
       <button class="btn primary" id="play">▶ Play</button>
       <button class="btn" id="step">Step ⏭</button>
@@ -248,12 +248,14 @@
 
   function tokens(q){ return q.toLowerCase().match(/[a-z0-9]+/g)?.filter(t=>t.length>1 && !STOP.has(t)) || []; }
 
+  function stem(t){ return t.length>5 ? t.slice(0,5) : t; } // graduat* / degree* etc.
   function retrieve(matchTerms){
-    // score active memories by keyword/entity overlap (BM25-ish, deterministic, no API)
-    const terms = matchTerms.map(t=>t.toLowerCase());
+    // score active memories by stemmed keyword/entity overlap (BM25-ish, deterministic, no API)
+    const terms = matchTerms.map(t=>stem(t.toLowerCase())).filter(t=>t.length>1);
     const scored = mem.filter(m=>m.valid!==false).map(m=>{
       const hay = (m.text+" "+(m.ents||[]).join(" ")).toLowerCase();
-      let s=0; terms.forEach(t=>{ if(hay.includes(t)) s += (m.ents||[]).join(" ").includes(t)?2:1; });
+      const ehay = (m.ents||[]).join(" ").toLowerCase();
+      let s=0; terms.forEach(t=>{ if(hay.includes(t)) s += ehay.includes(t)?2:1; });
       s *= (0.5 + 0.5*strength(m)) * (m.kind==="fact"?1.25:1);
       return {m,s};
     }).filter(x=>x.s>0).sort((a,b)=>b.s-a.s);
@@ -293,7 +295,9 @@
     loop();
   }
   function pause(){ playing=false; clearTimeout(timer); $("#play").textContent="▶ Play"; }
-  function reset(){ pause(); mem=[]; ents=new Map(); edges=[]; turn=0; idx=0; chat.innerHTML=""; answerWrap.innerHTML=""; opcap.innerHTML="Press <b>Play</b> to begin ingesting a conversation."; updateStats(); }
+  function reset(){ pause(); mem=[]; ents=new Map(); edges=[]; turn=0; idx=0; chat.innerHTML="";
+    answerWrap.innerHTML='<div class="box" style="border-left-color:var(--episodic)">This is a <b>simulation</b> of the Engram pipeline — a scripted conversation, local rule-based retrieval (no live LLM in the sandbox). Press <b>Play</b> to watch facts get extracted into the graph, trivia decay, and a contradiction tombstone the old fact. Then <b>ask the memory anything</b> below.<div class="src">faithful to the real engine\'s logic; the “intelligence” is canned for the demo.</div></div>';
+    opcap.innerHTML="Press <b>Play</b> to ingest the conversation, or <b>Step</b> through it."; updateStats(); }
 
   function updateStats(){
     const active=mem.filter(m=>m.valid!==false);
