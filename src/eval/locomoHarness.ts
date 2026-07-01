@@ -11,7 +11,7 @@
 import { loadEnv } from "../env.js";
 loadEnv();
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeProvider } from "../providers/factory.js";
 import { Mem0 } from "../mem0/mem0.js";
@@ -112,6 +112,29 @@ async function main() {
   for (const [cat, e] of [...byCat.entries()].sort((a, b) => a[0] - b[0]))
     console.log(`  ${String(CAT[cat] ?? cat).padEnd(12)} ${((e.c / e.n) * 100).toFixed(1)}%  (${e.c}/${e.n})`);
   console.log(`Search latency: p50 ${pct(lat, 50)}ms  p95 ${pct(lat, 95)}ms\n`);
+
+  // --- persistent logging (per-run JSON in .data/logs + a committed RUNS.md summary) ---
+  const stamp = Date.now();
+  const result = {
+    ts: new Date(stamp).toISOString(),
+    provider: name,
+    dataset: "LOCOMO",
+    samples: N,
+    qa: rows.length,
+    overallJ: +(overall * 100).toFixed(1),
+    byCategory: Object.fromEntries([...byCat].map(([c, e]) => [String(CAT[c] ?? c), +((e.c / e.n) * 100).toFixed(1)])),
+    p50ms: pct(lat, 50),
+    p95ms: pct(lat, 95),
+    paperRef: 66.9,
+  };
+  const logDir = join(process.cwd(), ".data", "logs");
+  mkdirSync(logDir, { recursive: true });
+  writeFileSync(join(logDir, `locomo-${stamp}.json`), JSON.stringify(result, null, 2));
+  const runs = join(process.cwd(), "RUNS.md");
+  if (!existsSync(runs))
+    writeFileSync(runs, "# Run Log\n\nEvery real benchmark run, appended automatically.\n\n| when (UTC) | provider | dataset | scope | overall (LLM-judge) | vs paper | recall p50 |\n|---|---|---|---|---|---|---|\n");
+  appendFileSync(runs, `| ${result.ts} | ${name} | LOCOMO | ${N} conv / ${rows.length} QA | ${result.overallJ}% | ~66.9% | ${result.p50ms}ms |\n`);
+  console.log(`logged → .data/logs/locomo-${stamp}.json + RUNS.md`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

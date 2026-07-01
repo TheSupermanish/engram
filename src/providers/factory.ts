@@ -12,6 +12,31 @@ import { NoopReranker, QwenReranker, type Reranker } from "../engine/reranker.js
 export function makeProvider(): { provider: Provider; reranker?: Reranker; name: string } {
   const forced = process.env.MEMORY_PROVIDER;
 
+  // Hybrid — Gemini/Vertex for fast chat + Qwen text-embedding-v3 for fast, non-throttled
+  // embeddings. Best of both while Qwen's cheap chat models are exhausted / awaiting coupon.
+  if (forced === "hybrid") {
+    const chat = new GeminiVertexProvider({
+      project: process.env.GEMINI_PROJECT ?? "gemini-cli-manish-mac-mini",
+      location: process.env.GEMINI_LOCATION ?? "global",
+      chatModel: process.env.GEMINI_CHAT_MODEL ?? "gemini-2.5-flash",
+      embedModel: process.env.GEMINI_EMBED_MODEL ?? "gemini-embedding-001",
+      embedDim: Number(process.env.GEMINI_EMBED_DIM ?? 768),
+    });
+    const embed = new QwenProvider({
+      apiKey: process.env.QWEN_API_KEY ?? "",
+      baseUrl: process.env.QWEN_BASE_URL ?? "",
+      chatModel: "unused",
+      embedModel: process.env.QWEN_EMBED_MODEL ?? "text-embedding-v3",
+      embedDim: Number(process.env.QWEN_EMBED_DIM ?? 1024),
+    });
+    const provider: Provider = {
+      dim: embed.dim,
+      chat: (m, o) => chat.chat(m, o),
+      embed: (t) => embed.embed(t),
+    };
+    return { provider, reranker: undefined, name: "hybrid(gemini-chat+qwen-embed)" };
+  }
+
   // Gemini-on-Vertex — testing provider while Qwen quota recovers. No rerank API, so the
   // retriever falls back to cosine relevance (reranker undefined).
   if (forced === "gemini") {
