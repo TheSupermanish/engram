@@ -5,3 +5,5 @@ Every real benchmark run, appended automatically.
 | when (UTC) | provider | dataset | scope | overall (LLM-judge) | vs paper | recall p50 |
 |---|---|---|---|---|---|---|
 | 2026-07-01T06:27:24.298Z | gemini | LOCOMO | 1 conv / 40 QA | 15% | ~66.9% | 646ms |
+| 2026-07-01T09:10:03.347Z | hybrid(gemini-chat+qwen-embed) | LOCOMO | 1 conv / 40 QA | 7.5% | ~66.9% | 192ms |
+| 2026-07-01T09:12:02.835Z | hybrid(gemini-chat+qwen-embed) | LOCOMO | 1 conv / 8 QA | 0% | ~66.9% | 193ms |

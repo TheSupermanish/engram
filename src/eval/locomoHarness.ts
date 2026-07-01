@@ -97,6 +97,13 @@ async function main() {
       const modelAnswer = await answer(provider, qa.question, ctx);
       const verdict = await judge(provider, qa.question, String(qa.answer), modelAnswer, false);
       out.push({ cat: qa.category, correct: verdict.correct, ms });
+      if (process.env.LOCOMO_DEBUG) {
+        console.log(`\n${verdict.correct ? "✓" : "✗"} [${CAT[qa.category]}] ${qa.question}`);
+        console.log(`   gold: ${qa.answer}`);
+        console.log(`   answer: ${modelAnswer.replace(/\n/g, " ").slice(0, 120)}`);
+        console.log(`   retrieved top-3:`);
+        for (const h of hits.slice(0, 3)) console.log(`     • ${h.text.slice(0, 100)}`);
+      }
     }
     console.log(`  [sample ${si + 1}] done: ${out.filter((r) => r.correct).length}/${out.length} correct`);
     return out;
