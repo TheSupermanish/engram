@@ -4,3 +4,4 @@ dist/
 .memcache/
 .env.local
 *.log
+.data/
