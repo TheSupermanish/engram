@@ -67,10 +67,22 @@ export class Mem0 {
     this.cfg = { ...DEFAULT_MEM0, ...cfg };
   }
 
-  /** Ingest one message: extraction φ then per-candidate update. */
+  /** Ingest one message: extraction φ then per-candidate update. Candidate embeddings are
+   *  BATCHED into one embed request (critical when the embedding endpoint is QPS-throttled). */
   async addMessage(role: string, content: string): Promise<void> {
     const candidates = await this.extract(role, content);
-    for (const fact of candidates) await this.updateOne(fact);
+    if (candidates.length) {
+      let embs: number[][] = [];
+      try {
+        embs = await this.provider.embed(candidates);
+      } catch {
+        embs = [];
+      }
+      for (let i = 0; i < candidates.length; i++) {
+        const e = embs[i];
+        if (e) await this.updateOne(candidates[i]!, e);
+      }
+    }
     this.recent.push(`${role}: ${content}`);
     if (this.recent.length > this.cfg.recentWindow) this.recent.shift();
     if (this.cfg.summaryEvery > 0 && ++this.sinceSummary >= this.cfg.summaryEvery) {
@@ -99,10 +111,9 @@ export class Mem0 {
     return facts.filter((f: unknown) => typeof f === "string" && f.trim().length > 0);
   }
 
-  /** UPDATE phase for one candidate: top-s similar → LLM tool-call → execute ADD/UPDATE/DELETE/NOOP. */
-  private async updateOne(fact: string): Promise<void> {
-    const [emb] = await this.provider.embed([fact]);
-    if (!emb) return;
+  /** UPDATE phase for one candidate (embedding pre-computed/batched by the caller):
+   *  top-s similar → LLM tool-call → execute ADD/UPDATE/DELETE/NOOP. */
+  private async updateOne(fact: string, emb: number[]): Promise<void> {
     const similar = this.topSimilar(emb, this.cfg.topSimilar);
 
     // First memory ever → ADD directly (no similar context to reason over).

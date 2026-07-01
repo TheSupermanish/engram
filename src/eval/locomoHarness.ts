@@ -53,12 +53,12 @@ async function main() {
 
   const cacheDir = join(process.cwd(), ".data", "mem0cache");
   mkdirSync(cacheDir, { recursive: true });
-  const embedModel = process.env.QWEN_EMBED_MODEL ?? "text-embedding-v3";
+  const provTag = name.replace(/[^\w.-]/g, "_"); // cache keyed by provider (= embedding space)
 
   async function runSample(si: number): Promise<Row[]> {
     const sample = data[si]!;
     const mem = new Mem0(provider, { recentWindow: 10, topSimilar: 10 });
-    const cacheFile = join(cacheDir, `${sample.sample_id}__${embedModel}.json`);
+    const cacheFile = join(cacheDir, `${sample.sample_id}__${provTag}.json`);
 
     if (existsSync(cacheFile)) {
       mem.import(JSON.parse(readFileSync(cacheFile, "utf8")));
