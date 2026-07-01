@@ -79,7 +79,10 @@ async function main() {
         const a = flat[pi * 2]!, b = flat[pi * 2 + 1];
         const content = `[${a.date}] ${a.speaker}: ${a.text}` + (b ? `\n${b.speaker}: ${b.text}` : "");
         try { await mem.addMessage("conversation", content); } catch { /* skip */ }
-        if ((pi + 1) % CHECKPOINT === 0) save(pi + 1);
+        if ((pi + 1) % CHECKPOINT === 0) {
+          save(pi + 1);
+          console.log(`  [sample ${si + 1}] ingest ${pi + 1}/${totalPairs} pairs · ${mem.size()} memories`);
+        }
       }
       save(totalPairs);
       console.log(`[sample ${si + 1}] ${sample.sample_id}: ingested ${totalPairs} pairs → ${mem.size()} memories (${Math.round((Date.now() - t0) / 1000)}s, checkpointed)`);
