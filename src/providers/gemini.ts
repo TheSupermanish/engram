@@ -82,18 +82,27 @@ export class GeminiVertexProvider implements Provider {
     messages: ChatMessage[],
     opts?: { temperature?: number; json?: boolean }
   ): Promise<string> {
-    const url = `https://${this.host()}/v1/projects/${this.project}/locations/${this.location}/endpoints/openapi/chat/completions`;
+    // Native generateContent so we can set thinkingConfig.thinkingBudget=0 — disables Gemini 2.5's
+    // default "thinking" (big latency/token savings). The OpenAI-compat layer doesn't expose it.
+    const url = `https://${this.host()}/v1/projects/${this.project}/locations/${this.location}/publishers/google/models/${this.chatModel}:generateContent`;
+    const sys = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+    const contents = messages
+      .filter((m) => m.role !== "system")
+      .map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
     const data = (await this.post(
       url,
       {
-        model: `google/${this.chatModel}`,
-        messages,
-        temperature: opts?.temperature ?? 0.1,
-        ...(opts?.json ? { response_format: { type: "json_object" } } : {}),
+        contents,
+        ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}),
+        generationConfig: {
+          temperature: opts?.temperature ?? 0.1,
+          thinkingConfig: { thinkingBudget: 0 },
+          ...(opts?.json ? { responseMimeType: "application/json" } : {}),
+        },
       },
       "chat"
-    )) as { choices: { message: { content: string } }[] };
-    return data.choices[0]?.message.content ?? "";
+    )) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    return (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
   }
 
   async embed(texts: string[]): Promise<number[][]> {
