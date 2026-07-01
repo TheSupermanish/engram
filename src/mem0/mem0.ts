@@ -185,4 +185,13 @@ export class Mem0 {
   size(): number {
     return this.memories.size;
   }
+
+  /** Serialize the memory store (for the eval ingest-cache — a full conversation ingest is
+   *  expensive, so we persist it and re-run scoring for free). */
+  export(): Mem0Memory[] {
+    return [...this.memories.values()];
+  }
+  import(mems: Mem0Memory[]): void {
+    for (const m of mems) this.memories.set(m.id, m);
+  }
 }

@@ -11,7 +11,7 @@
 import { loadEnv } from "../env.js";
 loadEnv();
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { makeProvider } from "../providers/factory.js";
 import { Mem0 } from "../mem0/mem0.js";
@@ -51,21 +51,31 @@ async function main() {
   type Row = { cat: number; correct: boolean; ms: number };
   const conc = Number(process.env.LOCOMO_CONCURRENCY ?? 1); // conversations are independent → safe to parallelize
 
+  const cacheDir = join(process.cwd(), ".data", "mem0cache");
+  mkdirSync(cacheDir, { recursive: true });
+  const embedModel = process.env.QWEN_EMBED_MODEL ?? "text-embedding-v3";
+
   async function runSample(si: number): Promise<Row[]> {
     const sample = data[si]!;
     const mem = new Mem0(provider, { recentWindow: 10, topSimilar: 10 });
-    const sess = sessions(sample.conversation);
-    const t0 = Date.now();
-    let turns = 0;
-    for (const s of sess) {
-      for (const turn of s.turns) {
-        try {
-          await mem.addMessage(turn.speaker, s.date ? `[${s.date}] ${turn.text}` : turn.text);
-          turns++;
-        } catch { /* skip */ }
+    const cacheFile = join(cacheDir, `${sample.sample_id}__${embedModel}.json`);
+
+    if (existsSync(cacheFile)) {
+      mem.import(JSON.parse(readFileSync(cacheFile, "utf8")));
+      console.log(`[sample ${si + 1}] ${sample.sample_id}: loaded ${mem.size()} cached memories`);
+    } else {
+      // Ingest by MESSAGE PAIRS (the paper's unit (m_{t-1}, m_t)) → ~half the extract calls.
+      const flat = sessions(sample.conversation).flatMap((s) => s.turns.map((t) => ({ date: s.date, ...t })));
+      const t0 = Date.now();
+      let pairs = 0;
+      for (let i = 0; i < flat.length; i += 2) {
+        const a = flat[i]!, b = flat[i + 1];
+        const content = `[${a.date}] ${a.speaker}: ${a.text}` + (b ? `\n${b.speaker}: ${b.text}` : "");
+        try { await mem.addMessage("conversation", content); pairs++; } catch { /* skip */ }
       }
+      writeFileSync(cacheFile, JSON.stringify(mem.export())); // persist BEFORE QA so a kill can't lose it
+      console.log(`[sample ${si + 1}] ${sample.sample_id}: ingested ${flat.length} turns as ${pairs} pairs → ${mem.size()} memories (${Math.round((Date.now() - t0) / 1000)}s, cached)`);
     }
-    console.log(`[sample ${si + 1}] ${sample.sample_id}: ingested ${turns} turns → ${mem.size()} memories (${Math.round((Date.now() - t0) / 1000)}s)`);
     const qas = sample.qa.filter((q) => q.category !== 5).slice(0, qaLimit);
     const out: Row[] = [];
     for (const qa of qas) {
