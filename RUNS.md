@@ -7,3 +7,4 @@ Every real benchmark run, appended automatically.
 | 2026-07-01T06:27:24.298Z | gemini | LOCOMO | 1 conv / 40 QA | 15% | ~66.9% | 646ms |
 | 2026-07-01T09:10:03.347Z | hybrid(gemini-chat+qwen-embed) | LOCOMO | 1 conv / 40 QA | 7.5% | ~66.9% | 192ms |
 | 2026-07-01T09:12:02.835Z | hybrid(gemini-chat+qwen-embed) | LOCOMO | 1 conv / 8 QA | 0% | ~66.9% | 193ms |
+| 2026-07-01T10:46:13.118Z | engram_hybrid_gemini-chat_qwen-embed_ | LOCOMO | 1 conv / 152 QA | 61.8% | ~66.9% | 213ms |

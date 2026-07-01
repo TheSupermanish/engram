@@ -20,7 +20,8 @@
     "test:amem": "tsx src/eval/amemTest.ts",
     "test:mem0": "tsx src/eval/mem0Test.ts",
     "mem0:eval": "tsx src/eval/mem0Harness.ts",
-    "locomo:eval": "tsx src/eval/locomoHarness.ts"
+    "locomo:eval": "tsx src/eval/locomoHarness.ts",
+    "engram:locomo": "tsx src/eval/locomoEngram.ts"
   },
   "keywords": [
     "memory",
