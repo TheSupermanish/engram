@@ -32,12 +32,16 @@ export interface Mem0Config {
 }
 export const DEFAULT_MEM0: Mem0Config = { recentWindow: 10, topSimilar: 10, summaryEvery: 0 };
 
-const EXTRACT_SYSTEM = `You extract salient, durable memories from the LATEST message in a
-conversation, using the summary and recent messages only as context. Return ONLY JSON:
+const EXTRACT_SYSTEM = `Extract EVERY concrete fact, event, plan, preference, or detail stated in
+the LATEST message (the summary/recent messages are context only). Return ONLY JSON:
 {"facts": ["<one self-contained fact>", ...]}
-- Capture durable information: user preferences, identity, decisions, stable facts, plans.
-- PRESERVE concrete specifics verbatim (numbers, dates, names, places, amounts).
-- Ignore pleasantries / transient chatter. Return {"facts": []} if nothing is worth storing.`;
+- Be GRANULAR, not a summary: emit a separate fact for each distinct piece of information.
+  Prefer many specific facts over one general one.
+- PRESERVE specifics VERBATIM: dates, times, numbers, names, places, amounts, durations. If the
+  message carries a date/time, include it IN the relevant fact (e.g. "On 7 May 2023, X did Y").
+- Write each fact self-contained with the actual person's name (resolve pronouns), so it stands
+  alone when retrieved later.
+- Skip only pure pleasantries. Return {"facts": []} only if the message truly has no content.`;
 
 const UPDATE_SYSTEM = `You maintain a memory store. Given a CANDIDATE fact and the most similar
 EXISTING memories, choose exactly one operation. Return ONLY JSON: {"op": "...", "id": "...", "text": "..."}.
