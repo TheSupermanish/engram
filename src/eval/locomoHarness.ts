@@ -14,7 +14,7 @@ loadEnv();
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeProvider } from "../providers/factory.js";
-import { Mem0 } from "../mem0/mem0.js";
+import { Mem0, type Mem0Memory } from "../mem0/mem0.js";
 import { answer } from "./answerer.js";
 import { judge } from "./judge.js";
 
@@ -60,21 +60,29 @@ async function main() {
     const mem = new Mem0(provider, { recentWindow: 10, topSimilar: 10 });
     const cacheFile = join(cacheDir, `${sample.sample_id}__${provTag}.json`);
 
+    // Ingest by MESSAGE PAIRS (the paper's unit), RESUMABLE: checkpoint every N pairs so an
+    // external kill never wastes progress — a re-run resumes from where it stopped.
+    const flat = sessions(sample.conversation).flatMap((s) => s.turns.map((t) => ({ date: s.date, ...t })));
+    const totalPairs = Math.ceil(flat.length / 2);
+    const CHECKPOINT = 15;
+    let start = 0;
     if (existsSync(cacheFile)) {
-      mem.import(JSON.parse(readFileSync(cacheFile, "utf8")));
-      console.log(`[sample ${si + 1}] ${sample.sample_id}: loaded ${mem.size()} cached memories`);
-    } else {
-      // Ingest by MESSAGE PAIRS (the paper's unit (m_{t-1}, m_t)) → ~half the extract calls.
-      const flat = sessions(sample.conversation).flatMap((s) => s.turns.map((t) => ({ date: s.date, ...t })));
+      const c = JSON.parse(readFileSync(cacheFile, "utf8")) as { ingestedPairs: number; memories: Mem0Memory[] };
+      mem.import(c.memories ?? []);
+      start = c.ingestedPairs ?? 0;
+      console.log(`[sample ${si + 1}] ${sample.sample_id}: resumed ${mem.size()} memories, ${start}/${totalPairs} pairs done`);
+    }
+    if (start < totalPairs) {
       const t0 = Date.now();
-      let pairs = 0;
-      for (let i = 0; i < flat.length; i += 2) {
-        const a = flat[i]!, b = flat[i + 1];
+      const save = (p: number) => writeFileSync(cacheFile, JSON.stringify({ ingestedPairs: p, memories: mem.export() }));
+      for (let pi = start; pi < totalPairs; pi++) {
+        const a = flat[pi * 2]!, b = flat[pi * 2 + 1];
         const content = `[${a.date}] ${a.speaker}: ${a.text}` + (b ? `\n${b.speaker}: ${b.text}` : "");
-        try { await mem.addMessage("conversation", content); pairs++; } catch { /* skip */ }
+        try { await mem.addMessage("conversation", content); } catch { /* skip */ }
+        if ((pi + 1) % CHECKPOINT === 0) save(pi + 1);
       }
-      writeFileSync(cacheFile, JSON.stringify(mem.export())); // persist BEFORE QA so a kill can't lose it
-      console.log(`[sample ${si + 1}] ${sample.sample_id}: ingested ${flat.length} turns as ${pairs} pairs → ${mem.size()} memories (${Math.round((Date.now() - t0) / 1000)}s, cached)`);
+      save(totalPairs);
+      console.log(`[sample ${si + 1}] ${sample.sample_id}: ingested ${totalPairs} pairs → ${mem.size()} memories (${Math.round((Date.now() - t0) / 1000)}s, checkpointed)`);
     }
     const qas = sample.qa.filter((q) => q.category !== 5).slice(0, qaLimit);
     const out: Row[] = [];
