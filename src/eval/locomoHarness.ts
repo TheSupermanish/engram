@@ -48,9 +48,10 @@ async function main() {
   console.log(`\n=== Mem0 on LOCOMO (provider: ${name}) — reproducing the paper's benchmark ===`);
   console.log(`samples: ${sampleLimit}/${data.length}, top-k=${k}, category 5 (adversarial) excluded\n`);
 
-  const rows: { cat: number; correct: boolean; ms: number }[] = [];
+  type Row = { cat: number; correct: boolean; ms: number };
+  const conc = Number(process.env.LOCOMO_CONCURRENCY ?? 1); // conversations are independent → safe to parallelize
 
-  for (let si = 0; si < Math.min(sampleLimit, data.length); si++) {
+  async function runSample(si: number): Promise<Row[]> {
     const sample = data[si]!;
     const mem = new Mem0(provider, { recentWindow: 10, topSimilar: 10 });
     const sess = sessions(sample.conversation);
@@ -64,10 +65,9 @@ async function main() {
         } catch { /* skip */ }
       }
     }
-    console.log(`[sample ${si + 1}/${sampleLimit}] ${sample.sample_id}: ingested ${turns} turns → ${mem.size()} memories (${Math.round((Date.now() - t0) / 1000)}s)`);
-
+    console.log(`[sample ${si + 1}] ${sample.sample_id}: ingested ${turns} turns → ${mem.size()} memories (${Math.round((Date.now() - t0) / 1000)}s)`);
     const qas = sample.qa.filter((q) => q.category !== 5).slice(0, qaLimit);
-    let done = 0;
+    const out: Row[] = [];
     for (const qa of qas) {
       const tq = Date.now();
       const hits = await mem.search(qa.question, k);
@@ -75,12 +75,18 @@ async function main() {
       const ctx = hits.map((m) => `- ${m.text}`).join("\n") || "(none)";
       const modelAnswer = await answer(provider, qa.question, ctx);
       const verdict = await judge(provider, qa.question, String(qa.answer), modelAnswer, false);
-      rows.push({ cat: qa.category, correct: verdict.correct, ms });
-      done++;
-      if (done % 10 === 0) process.stdout.write(`  ..${done}/${qas.length} QA\n`);
+      out.push({ cat: qa.category, correct: verdict.correct, ms });
     }
-    const sAcc = rows.filter((r) => r.correct).length / rows.length;
-    console.log(`  sample done: running J-accuracy ${(sAcc * 100).toFixed(1)}% over ${rows.length} QA`);
+    console.log(`  [sample ${si + 1}] done: ${out.filter((r) => r.correct).length}/${out.length} correct`);
+    return out;
+  }
+
+  const N = Math.min(sampleLimit, data.length);
+  const rows: Row[] = [];
+  for (let start = 0; start < N; start += conc) {
+    const batch = [];
+    for (let si = start; si < Math.min(start + conc, N); si++) batch.push(runSample(si));
+    for (const r of await Promise.all(batch)) rows.push(...r);
   }
 
   const overall = rows.filter((r) => r.correct).length / rows.length;
