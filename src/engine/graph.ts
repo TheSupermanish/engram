@@ -212,4 +212,33 @@ export class MemoryGraph {
       relations: this.relEdges.length,
     };
   }
+
+  /**
+   * Force-graph snapshot for the UI: entity nodes (with degree = #memories they appear in),
+   * memory nodes, and the memory↔entity context edges. Capped by picking the highest-degree
+   * entities first (the connective tissue of the graph), then only memories/edges touching them,
+   * so the visualization stays legible on large stores.
+   */
+  snapshot(entityCap = 60, memoryCap = 200): {
+    entities: { id: string; degree: number }[];
+    memories: string[];
+    edges: { from: string; to: string }[];
+  } {
+    const entities = [...this.entityToMemories.entries()]
+      .map(([id, mems]) => ({ id, degree: mems.size }))
+      .sort((a, b) => b.degree - a.degree)
+      .slice(0, entityCap);
+    const keepEnt = new Set(entities.map((e) => e.id));
+    const memSet = new Set<string>();
+    const edges: { from: string; to: string }[] = [];
+    for (const [mid, phrases] of this.memoryToEntities) {
+      for (const p of phrases) {
+        if (!keepEnt.has(p)) continue;
+        if (memSet.size >= memoryCap && !memSet.has(mid)) continue;
+        memSet.add(mid);
+        edges.push({ from: mid, to: p });
+      }
+    }
+    return { entities, memories: [...memSet], edges };
+  }
 }

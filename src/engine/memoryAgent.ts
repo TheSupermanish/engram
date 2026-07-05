@@ -209,9 +209,10 @@ export class MemoryAgent {
     return formatForContext(result.selected);
   }
 
-  /** Run a forgetting sweep; archived memories are removed from the active store. */
-  forget(): { archived: number } {
-    const now = this.clock();
+  /** Run a forgetting sweep; archived memories are removed from the active store.
+   *  Pass `atMs` to evaluate retention at a projected time (e.g. "what fades in 90 days"). */
+  forget(atMs?: number): { archived: number } {
+    const now = atMs ?? this.clock();
     const ids = sweep(this.store.all(), now, this.forgetting);
     for (const id of ids) {
       const m = this.store.get(id);
@@ -226,6 +227,16 @@ export class MemoryAgent {
 
   stats() {
     return { active: this.store.size(), archived: this.archive.length, graph: this.graph.stats() };
+  }
+
+  /** Force-graph snapshot for visualization: entity nodes + memory nodes (with text) + edges. */
+  graphSnapshot(entityCap = 60, memoryCap = 200) {
+    const snap = this.graph.snapshot(entityCap, memoryCap);
+    const memories = snap.memories.map((id) => ({
+      id,
+      text: this.store.get(id)?.text ?? "(archived)",
+    }));
+    return { entities: snap.entities, edges: snap.edges, memories };
   }
 
   /** For eval/diagnostics only: all active memories. */
