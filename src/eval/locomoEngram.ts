@@ -89,6 +89,10 @@ async function main() {
     console.log(`  [${si + 1}] ${rows.filter((r) => r.correct).length}/${rows.length} correct so far${skipped ? ` (${skipped} skipped)` : ""}`);
   }
 
+  if (rows.length === 0) {
+    console.log("\nNo QA scored (all skipped or none matched) — not logging a row to RUNS.md.");
+    return;
+  }
   const overall = rows.filter((r) => r.correct).length / rows.length;
   const byCat = new Map<number, { n: number; c: number }>();
   for (const r of rows) { const e = byCat.get(r.cat) ?? { n: 0, c: 0 }; e.n++; e.c += r.correct ? 1 : 0; byCat.set(r.cat, e); }
