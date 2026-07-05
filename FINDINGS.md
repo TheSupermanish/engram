@@ -5,6 +5,30 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F13 — ENGRAM full-LOCOMO headline: 60.6% over all 10 conversations (1,540 QA)
+
+**Claim:** the raw-episodic ENGRAM path scores **60.6%** LLM-as-judge on the *entire* LOCOMO
+benchmark — a real, non-cherry-picked number ~6 pts under Mem0's reported 66.9%.
+
+**Evidence (live, hybrid = Gemini chat + Qwen embed, `src/eval/locomoEngram.ts`, all 10 conv):**
+- Overall **60.6%** = **933/1540** QA (category 5 adversarial excluded, per the paper).
+- Per category: single-hop **75.3%** (633/841) · temporal **48.9%** (157/321) · multi-hop **41.1%**
+  (116/282) · open-domain **28.1%** (27/96).
+- Recall latency p50 **684 ms** / p95 **2.2 s**. **0 QA skipped** (retry hardening from F11 held the
+  whole run — no transient losses). Ingest ~56–81 s/conv (embed-only), all cached.
+- Logged to `RUNS.md` (`2026-07-05 … 10 conv / 1540 QA | 60.6%`).
+
+**Read:** verbatim-episodic storage nails single-hop factual recall (75%) but leaves open-domain,
+multi-hop, and temporal on the table — precisely the categories the semantic-extraction / entity-graph
+/ bi-temporal layers target. conv-1 alone was 61.8%; the full set is slightly lower, mostly a temporal
+drop (62%→49%) across the wider sample.
+**Status:** ✅ real full-benchmark number, committed. **Caveat:** answer+judge on the Gemini dev stack
+(submission = Qwen — may shift the number); this is the raw-episodic path only — the extraction/graph/
+temporal layers are NOT yet engaged in this run, so 60.6% is a *floor*, not the ceiling. Next: ablate
+`+semantic → +graph → +temporal` to attack the three weak categories and push past 66.9%.
+
+---
+
 ## F12 — Pure-Gemini embeddings rate-limit hard; hybrid (Gemini chat + Qwen embed) is the fast path
 
 **Claim:** using Gemini/Vertex for *embeddings* (not just chat) is a false economy — it throttles.
