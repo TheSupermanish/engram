@@ -250,6 +250,21 @@ function InternalsTab({ recall }: { recall: RecallResp | null }) {
 const THRESH = 0.15;
 const retColor = (r: number) => (r < THRESH ? "var(--critical)" : r < 0.5 ? "var(--warning)" : "var(--good)");
 
+// Parse a stored turn ("[1:56 pm on 8 May, 2023] Caroline: Hey Mel…") into speaker / body / date.
+function parseMem(m: Mem): { speaker: string; body: string; date: string } {
+  const mm = m.text.match(/^\[([^\]]*)\]\s*([^:]+):\s*([\s\S]*)$/);
+  const speaker = mm ? mm[2]!.trim() : "";
+  const body = mm ? mm[3]!.trim() : m.text;
+  const src = m.source || (mm ? mm[1]! : "");
+  const date = src.includes(" on ") ? src.split(" on ").slice(1).join(" on ").trim() : (src || "undated");
+  return { speaker, body, date };
+}
+const SPK_COLORS = ["var(--c-relevance)", "var(--c-frequency)", "var(--c-recency)", "var(--c-importance)", "#d55181", "#d95926"];
+function spkColor(name: string): string {
+  let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return SPK_COLORS[name ? h % SPK_COLORS.length : 0]!;
+}
+
 function GraphForgetTab({ refresh }: { refresh: () => void }) {
   const [graph, setGraph] = useState<{ entities: { id: string; degree: number }[]; edges: { from: string; to: string }[]; stats?: any } | null>(null);
   const [days, setDays] = useState(0);
@@ -343,6 +358,24 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
   }, [mems, selected, search]);
   const belowN = filtered.filter((m) => m.retention < THRESH).length;
 
+  // group the filtered memories by session date, chronologically
+  const groups = useMemo(() => {
+    const g = new Map<string, { date: string; sort: number; items: Mem[] }>();
+    for (const m of filtered) {
+      const { date } = parseMem(m);
+      let e = g.get(date);
+      if (!e) { e = { date, sort: Date.parse(date) || 0, items: [] }; g.set(date, e); }
+      e.items.push(m);
+    }
+    return [...g.values()].sort((a, b) => a.sort - b.sort);
+  }, [filtered]);
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+  const seeded = useRef(false);
+  useEffect(() => { if (!seeded.current && groups.length) { seeded.current = true; setOpenGroups(new Set([groups[0]!.date])); } }, [groups]);
+  const filtering = !!(selected || search.trim());
+  const isOpen = (k: string) => filtering || openGroups.has(k);
+  const toggleGroup = (k: string) => setOpenGroups((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+
   const sweep = async () => {
     setBusy(true);
     try {
@@ -384,13 +417,27 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
                     <g key={n.id} className="node-c" opacity={dim ? 0.16 : 1}
                       onPointerDown={(e) => { e.preventDefault(); drag.current = { id: n.id, moved: false }; }}
                       onPointerEnter={() => setHovered(n.id)} onPointerLeave={() => setHovered((h) => (h === n.id ? null : h))}>
-                      <title>{n.id} — in {n.degree} memories</title>
                       <circle cx={p.x} cy={p.y} r={rad + 5} fill={isSel ? "#199e70" : "#3987e5"} opacity={isFocus ? 0.22 : 0.1} />
                       <circle cx={p.x} cy={p.y} r={rad} fill={isSel ? "url(#nodeSel)" : "url(#node)"} stroke={isSel ? "#8be0c0" : "#9cc6f7"} strokeWidth={isSel ? 2 : 1} />
                       <text className="node-lbl" x={p.x} y={p.y - rad - 5} fill={dim ? "#565b66" : "#e7ebf2"} fontSize={11} fontWeight={isFocus ? 700 : 500} textAnchor="middle">{n.id}</text>
                     </g>
                   );
                 })}
+                {hovered && layout.nmap.get(hovered) && (() => {
+                  const n = layout.nmap.get(hovered)!; const p = posOf(hovered);
+                  const sub = `in ${n.degree} ${n.degree === 1 ? "memory" : "memories"}`;
+                  const w = Math.max(hovered.length, sub.length) * 6.6 + 22;
+                  const tx = Math.max(4, Math.min(layout.W - w - 4, p.x - w / 2));
+                  const rad = 6 + (n.degree / layout.maxDeg) * 20;
+                  const below = p.y - rad - 46 < 4; const ty = below ? p.y + rad + 8 : p.y - rad - 46;
+                  return (
+                    <g pointerEvents="none" className="fade">
+                      <rect x={tx} y={ty} width={w} height={40} rx={8} fill="#0b0b0d" stroke="rgba(255,255,255,0.16)" />
+                      <text x={tx + 12} y={ty + 17} fill="#f3f4f6" fontSize={12.5} fontWeight={700}>{hovered}</text>
+                      <text x={tx + 12} y={ty + 31} fill="#8b93a7" fontSize={10.5}>{sub}</text>
+                    </g>
+                  );
+                })()}
               </svg>
             </div>
           )}
@@ -417,9 +464,32 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
           <span className="item" style={{ fontSize: 11, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 6 }}><span className="retdot" style={{ background: "var(--critical)" }} />forgotten</span>
         </div>
         {filtered.length === 0 ? <div className="empty">{total === 0 ? "Load a conversation first (Ingest & Ask)." : "No memories match."}</div> : (
-          <div className="memlist">
-            {filtered.slice(0, 150).map((m) => <MemoryCard key={m.id} m={m} selectedEntity={selected} onEntity={(e) => setSelected((s) => (s === e ? null : e))} />)}
-            {filtered.length > 150 && <div className="hint" style={{ textAlign: "center", padding: 8 }}>+{filtered.length - 150} more…</div>}
+          <div className="timeline">
+            {groups.map((grp) => {
+              const d = grp.items.reduce((a, m) => { const r = m.retention; if (r < THRESH) a.f++; else if (r < 0.5) a.w++; else a.g++; return a; }, { g: 0, w: 0, f: 0 });
+              const tot = grp.items.length || 1;
+              const open = isOpen(grp.date);
+              return (
+                <div className="mgroup" key={grp.date}>
+                  <div className="mghead" onClick={() => toggleGroup(grp.date)}>
+                    <span className="caret">{open ? "▾" : "▸"}</span>
+                    <span className="gdate">{grp.date}</span>
+                    <span className="gcount">· {grp.items.length} memories</span>
+                    <span className="gspacer" />
+                    <span className="mdist" title={`${d.g} retained · ${d.w} fading · ${d.f} forgotten`}>
+                      <span style={{ width: `${(d.g / tot) * 100}%`, background: "var(--good)" }} />
+                      <span style={{ width: `${(d.w / tot) * 100}%`, background: "var(--warning)" }} />
+                      <span style={{ width: `${(d.f / tot) * 100}%`, background: "var(--critical)" }} />
+                    </span>
+                  </div>
+                  {open && (
+                    <div className="mgbody">
+                      {grp.items.map((m) => <MemoryRow key={m.id} m={m} selectedEntity={selected} onEntity={(e) => setSelected((s) => (s === e ? null : e))} />)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -427,20 +497,23 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
   );
 }
 
-function MemoryCard({ m, selectedEntity, onEntity }: { m: Mem; selectedEntity: string | null; onEntity: (e: string) => void }) {
+function MemoryRow({ m, selectedEntity, onEntity }: { m: Mem; selectedEntity: string | null; onEntity: (e: string) => void }) {
   const [open, setOpen] = useState(false);
+  const { speaker, body } = parseMem(m);
   const c = retColor(m.retention);
+  const col = spkColor(speaker);
   return (
-    <div className="mcard" style={{ borderLeftColor: c }} onClick={() => setOpen((o) => !o)}>
-      <div className="mtext">{m.text}</div>
-      <div className="mmeta">
+    <>
+      <div className={`mrow ${open ? "open" : ""}`} onClick={() => setOpen((o) => !o)}>
+        <span className="avatar" style={{ background: `color-mix(in srgb, ${col} 20%, transparent)`, color: col }}>{(speaker[0] || "·").toUpperCase()}</span>
+        <span className="mspk">{speaker || "—"}</span>
+        <span className="mbody">{body}</span>
         <span className="retdot" style={{ background: c }} />
-        <span className="tnum">R {m.retention.toFixed(2)}</span>
-        {m.source && <span>{m.source}</span>}
-        <span style={{ marginLeft: "auto", color: "var(--faint)" }}>{open ? "▲" : "▼"}</span>
+        <span className="mret">{m.retention.toFixed(2)}</span>
       </div>
       {open && (
-        <div className="detail" onClick={(e) => e.stopPropagation()}>
+        <div className="mdetail" style={{ borderLeftColor: c }} onClick={(e) => e.stopPropagation()}>
+          <div className="full">{body}</div>
           {(m.entities ?? []).length > 0 && (
             <div className="echips">
               {(m.entities ?? []).map((e) => (
@@ -456,7 +529,7 @@ function MemoryCard({ m, selectedEntity, onEntity }: { m: Mem; selectedEntity: s
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

@@ -233,3 +233,29 @@ svg text { font-family: -apple-system, system-ui, sans-serif; }
   width: 17px; height: 17px; border-radius: 5px; display: grid; place-items: center; }
 .selchip button:hover { background: var(--accent); color: #fff; }
 .searchbox { flex: 1; min-width: 160px; }
+
+/* ── grouped memory timeline ──────────────────────────────────────── */
+.timeline { max-height: 560px; overflow: auto; margin-top: 14px; padding-right: 4px; }
+.timeline::-webkit-scrollbar { width: 8px; } .timeline::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 999px; }
+.mgroup { margin-bottom: 6px; }
+.mghead { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 9px 10px; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); transition: border-color 0.15s; }
+.mghead:hover { border-color: var(--border-strong); }
+.mghead .caret { color: var(--muted); font-size: 10px; width: 10px; }
+.mghead .gdate { font-weight: 600; font-size: 12.5px; color: var(--ink); }
+.mghead .gcount { font-size: 11.5px; color: var(--muted); }
+.mghead .gspacer { flex: 1; }
+.mdist { display: flex; height: 6px; width: 84px; border-radius: 999px; overflow: hidden; background: var(--bg); }
+.mdist span { height: 100%; }
+.mgbody { padding: 4px 0 4px 6px; display: flex; flex-direction: column; gap: 2px; }
+.mrow { display: grid; grid-template-columns: 26px auto 1fr auto auto; gap: 9px; align-items: center; padding: 7px 10px;
+  border-radius: 7px; cursor: pointer; transition: background 0.12s; }
+.mrow:hover { background: var(--surface-2); }
+.mrow.open { background: var(--surface-2); }
+.avatar { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; flex: none; }
+.mspk { font-size: 12px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.mbody { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.mret { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--faint); }
+.mdetail { margin: 2px 0 6px 45px; padding: 11px 13px; background: var(--surface-2); border: 1px solid var(--border);
+  border-left-width: 3px; border-radius: var(--r-sm); display: grid; gap: 10px; }
+.mdetail .full { font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }
