@@ -175,6 +175,12 @@ function AskTab({ recall, busy, err, ask, refresh, setErr, goInternals }: any) {
           {recall && <button className="btn ghost" onClick={goInternals}>See why →</button>}
         </div>
         {err && <div className="err">{err}</div>}
+        {!recall && !err && (
+          <div className="askempty">
+            <div className="ic">◈</div>
+            <div className="t">Ask a question — the answer appears here, grounded only in the memories the engine recalls, with per-memory scores.</div>
+          </div>
+        )}
         {recall && (
           <div className="fade">
             <div className="answer" style={{ marginTop: 16 }}>
