@@ -428,8 +428,11 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
                   const sub = `in ${n.degree} ${n.degree === 1 ? "memory" : "memories"}`;
                   const w = Math.max(hovered.length, sub.length) * 6.6 + 22;
                   const tx = Math.max(4, Math.min(layout.W - w - 4, p.x - w / 2));
-                  const rad = 6 + (n.degree / layout.maxDeg) * 20;
-                  const below = p.y - rad - 46 < 4; const ty = below ? p.y + rad + 8 : p.y - rad - 46;
+                  // clear the node using its ENLARGED (hovered ×1.22) radius + glow ring + a gap,
+                  // so the card never sits on top of the node it describes.
+                  const rad = (6 + (n.degree / layout.maxDeg) * 20) * 1.22 + 5;
+                  const gap = 12, th = 40;
+                  const below = p.y - rad - gap - th < 4; const ty = below ? p.y + rad + gap : p.y - rad - gap - th;
                   return (
                     <g pointerEvents="none" className="fade">
                       <rect x={tx} y={ty} width={w} height={40} rx={8} fill="#0b0b0d" stroke="rgba(255,255,255,0.16)" />
