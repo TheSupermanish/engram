@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Comp = { relevance: number; recency: number; importance: number; frequency: number };
 type Mem = {
@@ -93,7 +93,7 @@ export default function Page() {
       </section>
 
       <nav className="tabs">
-        {([["ask", "Ingest & Ask"], ["internals", "Memory internals"], ["graph", "Graph & Forgetting"], ["locomo", "LOCOMO result"]] as const).map(([k, label]) => (
+        {([["ask", "Ingest & Ask"], ["internals", "Memory internals"], ["graph", "Graph & Memories"], ["locomo", "LOCOMO result"]] as const).map(([k, label]) => (
           <button key={k} className={`tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{label}</button>
         ))}
       </nav>
@@ -246,22 +246,35 @@ function InternalsTab({ recall }: { recall: RecallResp | null }) {
   );
 }
 
-/* ───────────────────────── Graph & Forgetting ───────────────────────── */
-function GraphForgetTab({ refresh }: { refresh: () => void }) {
-  return <div className="grid"><EntityGraph /><Forgetting refresh={refresh} /></div>;
-}
+/* ───────────────────────── Graph & Memories (interactive explorer) ───────────────────────── */
+const THRESH = 0.15;
+const retColor = (r: number) => (r < THRESH ? "var(--critical)" : r < 0.5 ? "var(--warning)" : "var(--good)");
 
-function EntityGraph() {
-  const [data, setData] = useState<{ entities: { id: string; degree: number }[]; edges: { from: string; to: string }[]; stats?: any } | null>(null);
-  useEffect(() => { jget("graph?entities=22&memories=400").then(setData); }, []);
+function GraphForgetTab({ refresh }: { refresh: () => void }) {
+  const [graph, setGraph] = useState<{ entities: { id: string; degree: number }[]; edges: { from: string; to: string }[]; stats?: any } | null>(null);
+  const [days, setDays] = useState(0);
+  const [mems, setMems] = useState<Mem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [pos, setPos] = useState<Map<string, { x: number; y: number }>>(new Map());
+
+  const loadMems = useCallback(async (d: number) => {
+    const r = await jget(`memories?atDays=${d}&limit=500`);
+    setMems(r.memories || []); setTotal(r.total || 0);
+  }, []);
+  useEffect(() => { jget("graph?entities=26&memories=600").then(setGraph); }, []);
+  useEffect(() => { loadMems(days); }, [days, loadMems]);
 
   const layout = useMemo(() => {
-    if (!data) return null;
-    const ents = data.entities.slice(0, 22);
-    const idx = new Map(ents.map((e, i) => [e.id, i]));
+    if (!graph) return null;
+    const ents = graph.entities.slice(0, 26);
+    const keep = new Set(ents.map((e) => e.id));
     const memEnts = new Map<string, string[]>();
-    for (const e of data.edges) {
-      if (!idx.has(e.to)) continue;
+    for (const e of graph.edges) {
+      if (!keep.has(e.to)) continue;
       const arr = memEnts.get(e.from) ?? []; arr.push(e.to); memEnts.set(e.from, arr);
     }
     const pairW = new Map<string, number>();
@@ -269,115 +282,178 @@ function EntityGraph() {
       for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
         const k = [arr[i], arr[j]].sort().join("|"); pairW.set(k, (pairW.get(k) ?? 0) + 1);
       }
-    const W = 520, H = 410, cx = W / 2, cy = H / 2;
+    const W = 760, H = 440, cx = W / 2, cy = H / 2;
     const nodes = ents.map((e, i) => {
-      const a = (i / ents.length) * Math.PI * 2, r = 60 + (ents.length - i) * 6;
+      const a = (i / ents.length) * Math.PI * 2, r = 90 + (ents.length - i) * 6;
       return { id: e.id, degree: e.degree, x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r, vx: 0, vy: 0 };
     });
     const nmap = new Map(nodes.map((n) => [n.id, n]));
-    const edges = [...pairW.entries()].map(([k, w]) => { const [a, b] = k.split("|"); return { a, b, w }; }).sort((x, y) => y.w - x.w).slice(0, 60);
-    for (let it = 0; it < 130; it++) {
+    const edges = [...pairW.entries()].map(([k, w]) => { const [a, b] = k.split("|"); return { a, b, w }; }).sort((x, y) => y.w - x.w).slice(0, 80);
+    const adj = new Map<string, Set<string>>();
+    for (const e of edges) {
+      (adj.get(e.a) ?? adj.set(e.a, new Set()).get(e.a)!).add(e.b);
+      (adj.get(e.b) ?? adj.set(e.b, new Set()).get(e.b)!).add(e.a);
+    }
+    for (let it = 0; it < 150; it++) {
       for (const n of nodes) { n.vx *= 0.85; n.vy *= 0.85; }
       for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
         const a = nodes[i], b = nodes[j]; const dx = a.x - b.x, dy = a.y - b.y; const d = Math.hypot(dx, dy) || 1;
-        const rep = 2700 / (d * d); a.vx += (dx / d) * rep; a.vy += (dy / d) * rep; b.vx -= (dx / d) * rep; b.vy -= (dy / d) * rep;
+        const rep = 4200 / (d * d); a.vx += (dx / d) * rep; a.vy += (dy / d) * rep; b.vx -= (dx / d) * rep; b.vy -= (dy / d) * rep;
       }
       for (const e of edges) {
         const a = nmap.get(e.a)!, b = nmap.get(e.b)!; const dx = b.x - a.x, dy = b.y - a.y; const d = Math.hypot(dx, dy) || 1;
-        const f = (d - 92) * 0.02; a.vx += (dx / d) * f; a.vy += (dy / d) * f; b.vx -= (dx / d) * f; b.vy -= (dy / d) * f;
+        const f = (d - 120) * 0.02; a.vx += (dx / d) * f; a.vy += (dy / d) * f; b.vx -= (dx / d) * f; b.vy -= (dy / d) * f;
       }
       for (const n of nodes) {
-        n.x += Math.max(-6, Math.min(6, n.vx)); n.y += Math.max(-6, Math.min(6, n.vy));
-        n.x = Math.max(34, Math.min(W - 34, n.x)); n.y = Math.max(26, Math.min(H - 22, n.y));
+        n.x += Math.max(-7, Math.min(7, n.vx)); n.y += Math.max(-7, Math.min(7, n.vy));
+        n.x = Math.max(40, Math.min(W - 40, n.x)); n.y = Math.max(28, Math.min(H - 24, n.y));
       }
     }
     const maxDeg = Math.max(...nodes.map((n) => n.degree), 1), maxW = Math.max(...edges.map((e) => e.w), 1);
-    return { W, H, nodes, edges, nmap, maxDeg, maxW };
-  }, [data]);
+    return { W, H, nodes, edges, nmap, adj, maxDeg, maxW };
+  }, [graph]);
 
-  return (
-    <div className="card">
-      <h3>Entity graph</h3>
-      <div className="sub">Entities co-occurring in memories; node size ∝ how many memories mention it.{data?.stats && <> {data.stats.entities} entities · {data.stats.linked} linked.</>}</div>
-      {!layout ? <div className="empty">Load a conversation first (Ingest &amp; Ask).</div> :
-        layout.nodes.length === 0 ? <div className="empty">No entities yet.</div> : (
-          <div className="svgwrap">
-            <svg viewBox={`0 0 ${layout.W} ${layout.H}`} style={{ width: "100%", height: "auto", display: "block" }}>
-              <defs>
-                <radialGradient id="node" cx="35%" cy="30%"><stop offset="0%" stopColor="#5b9eec" /><stop offset="100%" stopColor="#2a6fce" /></radialGradient>
-              </defs>
-              {layout.edges.map((e, i) => {
-                const a = layout.nmap.get(e.a)!, b = layout.nmap.get(e.b)!;
-                return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#3987e5" strokeOpacity={0.1 + 0.35 * (e.w / layout.maxW)} strokeWidth={0.6 + 2 * (e.w / layout.maxW)} />;
-              })}
-              {layout.nodes.map((n) => {
-                const rad = 6 + (n.degree / layout.maxDeg) * 18;
-                return (
-                  <g key={n.id}>
-                    <circle cx={n.x} cy={n.y} r={rad + 4} fill="#3987e5" opacity={0.12} />
-                    <circle cx={n.x} cy={n.y} r={rad} fill="url(#node)" stroke="#7fb2f2" strokeWidth={1} />
-                    <text x={n.x} y={n.y - rad - 5} fill="#e7ebf2" fontSize={11} fontWeight={500} textAnchor="middle">{n.id}</text>
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-        )}
-    </div>
-  );
-}
+  useEffect(() => { if (layout) setPos(new Map(layout.nodes.map((n) => [n.id, { x: n.x, y: n.y }]))); }, [layout]);
 
-function Forgetting({ refresh }: { refresh: () => void }) {
-  const [days, setDays] = useState(0);
-  const [mems, setMems] = useState<Mem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(async (d: number) => {
-    const r = await jget(`memories?atDays=${d}&limit=400`);
-    setMems(r.memories || []); setTotal(r.total || 0);
-  }, []);
-  useEffect(() => { load(days); }, [days, load]);
+  // drag / click on nodes
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const drag = useRef<{ id: string; moved: boolean } | null>(null);
+  const toSvg = (clientX: number, clientY: number) => {
+    const svg = svgRef.current!; const p = svg.createSVGPoint(); p.x = clientX; p.y = clientY;
+    const ctm = svg.getScreenCTM(); return ctm ? p.matrixTransform(ctm.inverse()) : { x: clientX, y: clientY };
+  };
+  const onMove = (e: React.PointerEvent) => {
+    if (!drag.current) return;
+    drag.current.moved = true;
+    const l = toSvg(e.clientX, e.clientY);
+    setPos((prev) => { const n = new Map(prev); n.set(drag.current!.id, { x: l.x, y: l.y }); return n; });
+  };
+  const onUp = () => {
+    const d = drag.current; drag.current = null;
+    if (d && !d.moved) setSelected((s) => (s === d.id ? null : d.id));
+  };
+  const posOf = (id: string) => pos.get(id) ?? layout!.nmap.get(id)!;
 
-  const THRESH = 0.15;
-  const belowN = mems.filter((m) => m.retention < THRESH).length;
-  const show = mems.slice(0, 40);
+  const focus = hovered ?? selected;
+  const filtered = useMemo(() => {
+    let list = mems;
+    if (selected) list = list.filter((m) => (m.entities ?? []).includes(selected));
+    if (search.trim()) { const q = search.toLowerCase(); list = list.filter((m) => m.text.toLowerCase().includes(q)); }
+    return list;
+  }, [mems, selected, search]);
+  const belowN = filtered.filter((m) => m.retention < THRESH).length;
+
   const sweep = async () => {
     setBusy(true);
     try {
       const r = await jpost("forget", { atDays: days });
-      await load(days); refresh();
+      await loadMems(days); refresh(); setSelected(null);
       alert(`Ebbinghaus sweep projected +${days} days: archived ${r.archived} of ${r.before} (retention < ${THRESH}).`);
     } finally { setBusy(false); }
   };
-  const color = (r: number) => r < THRESH ? "var(--critical)" : r < 0.5 ? "var(--warning)" : "var(--good)";
 
   return (
-    <div className="card">
-      <h3>Ebbinghaus forgetting</h3>
-      <div className="sub">R = exp(−Δt / S). Strength S grows with importance + recall reinforcement, so trivia fades while reinforced facts persist. Slide to project retention forward.</div>
-      <div className="row" style={{ margin: "4px 0 4px" }}>
-        <span className="hint">now</span>
-        <input type="range" min={0} max={120} value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ flex: 1 }} />
-        <span className="chip">+<b className="tnum">{days}</b>d</span>
-      </div>
-      <div className="chips">
-        <span className="chip">memories <b className="tnum">{total}</b></span>
-        <span className={`chip ${belowN ? "hot" : ""}`}>below threshold <b className="tnum">{belowN}</b></span>
-        <button className="btn ghost" disabled={busy || total === 0} onClick={sweep} style={{ padding: "6px 12px", fontSize: 12.5 }}>Run sweep (+{days}d)</button>
-      </div>
-      <div className="legend">
-        <span className="item"><span className="dot" style={{ background: "var(--good)" }} />retained</span>
-        <span className="item"><span className="dot" style={{ background: "var(--warning)" }} />fading</span>
-        <span className="item"><span className="dot" style={{ background: "var(--critical)" }} />forgotten (&lt;0.15)</span>
-      </div>
-      {show.length === 0 ? <div className="empty">Load a conversation first.</div> : (
-        <div className="decaywrap">
-          {show.map((m) => (
-            <div className="decayrow" key={m.id}>
-              <div className="t" title={m.text}>{m.text.replace(/^\[[^\]]+\]\s*/, "")}</div>
-              <div className="decaytrack"><div className="decayfill" style={{ width: `${Math.max(2, m.retention * 100)}%`, background: color(m.retention) }} /></div>
+    <div>
+      <div className="card" style={{ marginBottom: 18 }}>
+        <h3>Entity graph{selected && <span style={{ color: "var(--accent)", textTransform: "none", letterSpacing: 0 }}>&nbsp;· spotlighting “{selected}”</span>}</h3>
+        <div className="sub">Hover a node to spotlight its connections · click to filter the memories below · drag to rearrange.{graph?.stats && <> {graph.stats.entities} entities · {graph.stats.linked} linked.</>}</div>
+        {!layout ? <div className="empty">Load a conversation first (Ingest &amp; Ask).</div> :
+          layout.nodes.length === 0 ? <div className="empty">No entities yet — ingest something.</div> : (
+            <div className="svgwrap big">
+              <svg ref={svgRef} viewBox={`0 0 ${layout.W} ${layout.H}`} preserveAspectRatio="xMidYMid meet"
+                onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { drag.current = null; }}>
+                <defs>
+                  <radialGradient id="node" cx="35%" cy="30%"><stop offset="0%" stopColor="#7fb2f2" /><stop offset="100%" stopColor="#2a6fce" /></radialGradient>
+                  <radialGradient id="nodeSel" cx="35%" cy="30%"><stop offset="0%" stopColor="#8be0c0" /><stop offset="100%" stopColor="#199e70" /></radialGradient>
+                </defs>
+                {layout.edges.map((e, i) => {
+                  const a = posOf(e.a), b = posOf(e.b);
+                  const on = focus ? (e.a === focus || e.b === focus) : false;
+                  const dim = focus && !on;
+                  return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
+                    stroke={on ? "#5b9eec" : "#3987e5"} strokeOpacity={dim ? 0.05 : 0.12 + 0.4 * (e.w / layout.maxW)}
+                    strokeWidth={(on ? 1.4 : 0.6) + 2 * (e.w / layout.maxW)} />;
+                })}
+                {layout.nodes.map((n) => {
+                  const p = posOf(n.id);
+                  const isFocus = focus === n.id, isNbr = !!(focus && layout.adj.get(focus)?.has(n.id));
+                  const dim = focus && !isFocus && !isNbr;
+                  const isSel = selected === n.id;
+                  const rad = (6 + (n.degree / layout.maxDeg) * 20) * (isFocus ? 1.22 : 1);
+                  return (
+                    <g key={n.id} className="node-c" opacity={dim ? 0.16 : 1}
+                      onPointerDown={(e) => { e.preventDefault(); drag.current = { id: n.id, moved: false }; }}
+                      onPointerEnter={() => setHovered(n.id)} onPointerLeave={() => setHovered((h) => (h === n.id ? null : h))}>
+                      <title>{n.id} — in {n.degree} memories</title>
+                      <circle cx={p.x} cy={p.y} r={rad + 5} fill={isSel ? "#199e70" : "#3987e5"} opacity={isFocus ? 0.22 : 0.1} />
+                      <circle cx={p.x} cy={p.y} r={rad} fill={isSel ? "url(#nodeSel)" : "url(#node)"} stroke={isSel ? "#8be0c0" : "#9cc6f7"} strokeWidth={isSel ? 2 : 1} />
+                      <text className="node-lbl" x={p.x} y={p.y - rad - 5} fill={dim ? "#565b66" : "#e7ebf2"} fontSize={11} fontWeight={isFocus ? 700 : 500} textAnchor="middle">{n.id}</text>
+                    </g>
+                  );
+                })}
+              </svg>
             </div>
-          ))}
+          )}
+      </div>
+
+      <div className="card">
+        <h3>Memories<span style={{ color: "var(--faint)", textTransform: "none", letterSpacing: 0, fontWeight: 500 }}>&nbsp;· every fact in the store, live</span></h3>
+        <div className="sub">Click any card to expand it; click an entity chip (inside, or a graph node) to filter. Retention is projected to the slider position.</div>
+        <div className="row" style={{ marginBottom: 12 }}>
+          <input className="searchbox" type="text" placeholder="Search memories…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {selected && <span className="selchip">{selected}<button title="clear filter" onClick={() => setSelected(null)}>✕</button></span>}
+        </div>
+        <div className="row" style={{ margin: "2px 0 2px" }}>
+          <span className="hint">now</span>
+          <input type="range" min={0} max={120} value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ flex: 1 }} />
+          <span className="chip">+<b className="tnum">{days}</b>d</span>
+          <button className="btn ghost" disabled={busy || total === 0} onClick={sweep} style={{ padding: "7px 13px", fontSize: 12.5 }}>{busy ? <><span className="spinner" />sweeping</> : `Run sweep (+${days}d)`}</button>
+        </div>
+        <div className="chips">
+          <span className="chip">showing <b className="tnum">{filtered.length}</b>{selected || search ? ` of ${total}` : ""}</span>
+          <span className={`chip ${belowN ? "hot" : ""}`}>below threshold <b className="tnum">{belowN}</b></span>
+          <span className="item" style={{ fontSize: 11, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 6 }}><span className="retdot" style={{ background: "var(--good)" }} />retained</span>
+          <span className="item" style={{ fontSize: 11, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 6 }}><span className="retdot" style={{ background: "var(--warning)" }} />fading</span>
+          <span className="item" style={{ fontSize: 11, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 6 }}><span className="retdot" style={{ background: "var(--critical)" }} />forgotten</span>
+        </div>
+        {filtered.length === 0 ? <div className="empty">{total === 0 ? "Load a conversation first (Ingest & Ask)." : "No memories match."}</div> : (
+          <div className="memlist">
+            {filtered.slice(0, 150).map((m) => <MemoryCard key={m.id} m={m} selectedEntity={selected} onEntity={(e) => setSelected((s) => (s === e ? null : e))} />)}
+            {filtered.length > 150 && <div className="hint" style={{ textAlign: "center", padding: 8 }}>+{filtered.length - 150} more…</div>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MemoryCard({ m, selectedEntity, onEntity }: { m: Mem; selectedEntity: string | null; onEntity: (e: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const c = retColor(m.retention);
+  return (
+    <div className="mcard" style={{ borderLeftColor: c }} onClick={() => setOpen((o) => !o)}>
+      <div className="mtext">{m.text}</div>
+      <div className="mmeta">
+        <span className="retdot" style={{ background: c }} />
+        <span className="tnum">R {m.retention.toFixed(2)}</span>
+        {m.source && <span>{m.source}</span>}
+        <span style={{ marginLeft: "auto", color: "var(--faint)" }}>{open ? "▲" : "▼"}</span>
+      </div>
+      {open && (
+        <div className="detail" onClick={(e) => e.stopPropagation()}>
+          {(m.entities ?? []).length > 0 && (
+            <div className="echips">
+              {(m.entities ?? []).map((e) => (
+                <span key={e} className={`echip ${selectedEntity === e ? "on" : ""}`} onClick={() => onEntity(e)}>{e}</span>
+              ))}
+            </div>
+          )}
+          <div className="metagrid">
+            <span>retention <b className="tnum">{(m.retention * 100).toFixed(1)}%</b></span>
+            <span>strength S <b className="tnum">{m.strength.toFixed(1)}</b></span>
+            <span>recalled <b className="tnum">{m.accessCount}×</b></span>
+            <span>importance <b className="tnum">{m.importance}</b></span>
+          </div>
         </div>
       )}
     </div>
