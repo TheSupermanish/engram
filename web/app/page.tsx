@@ -342,7 +342,15 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
       }
     }
     const maxW = Math.max(...edges.map((e) => e.w), 1);
-    return { W, H, nodes, edges, nmap, adj, maxDeg, maxW };
+    // fit the viewBox to the actual node cluster (+ label headroom) so there's no dead margin
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of nodes) {
+      x0 = Math.min(x0, n.x - n.r); x1 = Math.max(x1, n.x + n.r);
+      y0 = Math.min(y0, n.y - n.r - 15); y1 = Math.max(y1, n.y + n.r + 4);
+    }
+    const px = 26, py = 20;
+    const vb = { x: x0 - px, y: y0 - py, w: x1 - x0 + px * 2, h: y1 - y0 + py * 2 };
+    return { W, H, nodes, edges, nmap, adj, maxDeg, maxW, vb };
   }, [graph]);
 
   useEffect(() => { if (layout) setPos(new Map(layout.nodes.map((n) => [n.id, { x: n.x, y: n.y }]))); }, [layout]);
@@ -403,14 +411,14 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
   };
 
   return (
-    <div>
-      <div className="card" style={{ marginBottom: 18 }}>
+    <div className="explore-grid">
+      <div className="card">
         <h3>Entity graph{selected && <span style={{ color: "var(--accent)", textTransform: "none", letterSpacing: 0 }}>&nbsp;· spotlighting “{selected}”</span>}</h3>
         <div className="sub">Hover a node to spotlight its connections · click to filter the memories below · drag to rearrange.{graph?.stats && <> {graph.stats.entities} entities · {graph.stats.linked} linked.</>}</div>
         {!layout ? <div className="empty">Load a conversation first (Ingest &amp; Ask).</div> :
           layout.nodes.length === 0 ? <div className="empty">No entities yet — ingest something.</div> : (
             <div className="svgwrap big">
-              <svg ref={svgRef} viewBox={`0 0 ${layout.W} ${layout.H}`} preserveAspectRatio="xMidYMid meet"
+              <svg ref={svgRef} viewBox={`${layout.vb.x} ${layout.vb.y} ${layout.vb.w} ${layout.vb.h}`} preserveAspectRatio="xMidYMid meet"
                 onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { drag.current = null; }}>
                 <defs>
                   <radialGradient id="node" cx="35%" cy="30%"><stop offset="0%" stopColor="#7fb2f2" /><stop offset="100%" stopColor="#2a6fce" /></radialGradient>
@@ -421,7 +429,7 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
                   const on = focus ? (e.a === focus || e.b === focus) : false;
                   const dim = focus && !on;
                   return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
-                    stroke={on ? "#5b9eec" : "#3987e5"} strokeOpacity={dim ? 0.05 : 0.12 + 0.4 * (e.w / layout.maxW)}
+                    stroke={on ? "#5b9eec" : "#3987e5"} strokeOpacity={dim ? 0.14 : 0.16 + 0.4 * (e.w / layout.maxW)}
                     strokeWidth={(on ? 1.4 : 0.6) + 2 * (e.w / layout.maxW)} />;
                 })}
                 {layout.nodes.map((n) => {
@@ -431,12 +439,12 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
                   const isSel = selected === n.id;
                   const rad = (6 + (n.degree / layout.maxDeg) * 20) * (isFocus ? 1.22 : 1);
                   return (
-                    <g key={n.id} className="node-c" opacity={dim ? 0.16 : 1}
+                    <g key={n.id} className="node-c" opacity={dim ? 0.42 : 1}
                       onPointerDown={(e) => { e.preventDefault(); drag.current = { id: n.id, moved: false }; }}
                       onPointerEnter={() => setHovered(n.id)} onPointerLeave={() => setHovered((h) => (h === n.id ? null : h))}>
                       <circle cx={p.x} cy={p.y} r={rad + 5} fill={isSel ? "#199e70" : "#3987e5"} opacity={isFocus ? 0.22 : 0.1} />
                       <circle cx={p.x} cy={p.y} r={rad} fill={isSel ? "url(#nodeSel)" : "url(#node)"} stroke={isSel ? "#8be0c0" : "#9cc6f7"} strokeWidth={isSel ? 2 : 1} />
-                      <text className="node-lbl" x={p.x} y={p.y - rad - 5} fill={dim ? "#565b66" : "#e7ebf2"} fontSize={11} fontWeight={isFocus ? 700 : 500} textAnchor="middle">{n.id}</text>
+                      <text className="node-lbl" x={p.x} y={p.y - rad - 5} fill={dim ? "#8b93a7" : "#e7ebf2"} fontSize={11} fontWeight={isFocus ? 700 : 500} textAnchor="middle">{n.id}</text>
                     </g>
                   );
                 })}
@@ -444,12 +452,12 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
                   const n = layout.nmap.get(hovered)!; const p = posOf(hovered);
                   const sub = `in ${n.degree} ${n.degree === 1 ? "memory" : "memories"}`;
                   const w = Math.max(hovered.length, sub.length) * 6.6 + 22;
-                  const tx = Math.max(4, Math.min(layout.W - w - 4, p.x - w / 2));
+                  const tx = Math.max(layout.vb.x + 4, Math.min(layout.vb.x + layout.vb.w - w - 4, p.x - w / 2));
                   // clear the node using its ENLARGED (hovered ×1.22) radius + glow ring + a gap,
                   // so the card never sits on top of the node it describes.
                   const rad = (6 + (n.degree / layout.maxDeg) * 20) * 1.22 + 5;
                   const gap = 12, th = 40;
-                  const below = p.y - rad - gap - th < 4; const ty = below ? p.y + rad + gap : p.y - rad - gap - th;
+                  const below = p.y - rad - gap - th < layout.vb.y + 4; const ty = below ? p.y + rad + gap : p.y - rad - gap - th;
                   return (
                     <g pointerEvents="none" className="fade">
                       <rect x={tx} y={ty} width={w} height={40} rx={8} fill="#0b0b0d" stroke="rgba(255,255,255,0.16)" />
