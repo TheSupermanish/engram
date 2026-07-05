@@ -622,10 +622,14 @@ function LocomoTab({ ask, recall, busy }: { ask: (q: string) => void; recall: Re
             {busy ? "…" : `→ ${q}`}
           </button>
         ))}
-        {recall && (
+        {recall ? (
           <div className="answer fade" style={{ marginTop: 14 }}>
             <div className="lbl">Answer · <span className="tnum">{recall.recallMs + recall.answerMs}ms</span></div>
             {recall.answer}
+          </div>
+        ) : (
+          <div className="askempty" style={{ marginTop: 14 }}>
+            <div className="t">Pick a question to run it live against the loaded conversation — the real recall + answer show here.</div>
           </div>
         )}
       </div>
