@@ -5,6 +5,63 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F12 — Pure-Gemini embeddings rate-limit hard; hybrid (Gemini chat + Qwen embed) is the fast path
+
+**Claim:** using Gemini/Vertex for *embeddings* (not just chat) is a false economy — it throttles.
+
+**Evidence (live, this session):** switched the provider to pure `gemini` (chat + `gemini-embedding-001`).
+A web recall that embeds ONE query took **~43 s** (vs **~1.8 s** on Qwen `text-embedding-v3`), and the
+full-10 eval failed to finish ingesting even conversation-1 (419 turns) in minutes — the Vertex embed
+endpoint back-off-storms under batch load, worsened when the eval + web app share one project's quota.
+
+**Response:** kept **hybrid** = Gemini/Vertex for all LLM reasoning (extraction, answering, judging) +
+Qwen `text-embedding-v3` for embeddings (fast, non-throttled). Provider is a one-line swap
+(`MEMORY_PROVIDER`), so the submission migrates embeddings to Qwen-cloud trivially.
+**Status:** ✅ decision confirmed on live latency numbers. **Caveat:** Qwen embed has occasional
+transient 400s (see F11) — mitigated by retry, not eliminated; real fix is dedicated Qwen credit.
+
+---
+
+## F11 — One transient embed 400 was aborting the entire 10-conversation eval
+
+**Claim:** the LOCOMO harness had no per-QA fault isolation — a single flaky API call killed a
+multi-hour run.
+
+**Evidence:** the full-10 run died at **conversation-3** with
+`Qwen embed failed: 400 {"type":"InternalError"}` thrown from query-embedding inside `recall()`
+(`retriever.ts:66`), unwound through `main()`, exit 1. Conversations 1–2 scoring was lost (only the
+ingest caches survived).
+
+**Response:** `src/eval/locomoEngram.ts` — each `recall`/`answer`/`judge` is now wrapped in
+`withRetry` (3× linear back-off); a QA that still fails is **skipped and counted**, not thrown. Skip
+count is printed in the final result for honesty. (Ingest was already fault-tolerant: `rememberRaw`
+swallows a failed embed batch.)
+**Status:** ✅ fixed + committed (`b247a93`), relaunched and resuming from cache. **Caveat:** skipped
+QA slightly reduce the denominator; if skips are non-trivial the run should be repeated.
+
+---
+
+## F10 — The shipped "UI" was a simulation; built a real engine-wired app
+
+**Claim (audit triggered by "do the UIs actually work?"):** neither prior HTML artifact touched the
+real engine.
+
+**Evidence:** `engram-dashboard.html` = static hardcoded numbers (no fetch/API calls);
+`engram-live.html` self-describes as *"a simulation … local rule-based retrieval (no live LLM) … the
+intelligence is canned for the demo."* No Next.js app existed (`web/` absent).
+
+**Response:** built `web/` (Next 14 App Router) with Node-runtime API routes importing the **compiled**
+engine (`../dist`) in-process — ingest / recall / memories / graph / forget / locomo / reset. Verified
+every route end-to-end on real data: preset loads **419** real pre-embedded memories; live recall
+*"What did Caroline research about adoption?"* → *"Caroline researched adoption agencies."* with real
+score components (relevance 0.92…); live paste-ingest embeds via Qwen and answers correctly; retention
+1.0 today → 0 at +90 d; projected sweep archived 419/419 at +90 d and 0/419 at +0 d.
+**Status:** ✅ built, verified, committed (`2aa87e4`). Engine additions: `MemoryGraph.snapshot()`,
+`MemoryAgent.graphSnapshot()`, `MemoryAgent.forget(atMs?)`. **Caveat:** in-memory single-session state;
+answers/embeds on the hybrid dev stack (submission = Qwen).
+
+---
+
 ## F9 — Faithful paper replications: Mem0 (primary) + A-MEM (baseline) ✅
 
 **Decision (after the "is A-MEM actually best?" challenge):** A-MEM was a *convenience* pick (its
