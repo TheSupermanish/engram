@@ -298,9 +298,10 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
         const k = [arr[i], arr[j]].sort().join("|"); pairW.set(k, (pairW.get(k) ?? 0) + 1);
       }
     const W = 760, H = 440, cx = W / 2, cy = H / 2;
+    const maxDeg = Math.max(...ents.map((e) => e.degree), 1);
     const nodes = ents.map((e, i) => {
       const a = (i / ents.length) * Math.PI * 2, r = 90 + (ents.length - i) * 6;
-      return { id: e.id, degree: e.degree, x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r, vx: 0, vy: 0 };
+      return { id: e.id, degree: e.degree, x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r, vx: 0, vy: 0, r: 6 + (e.degree / maxDeg) * 20 };
     });
     const nmap = new Map(nodes.map((n) => [n.id, n]));
     const edges = [...pairW.entries()].map(([k, w]) => { const [a, b] = k.split("|"); return { a, b, w }; }).sort((x, y) => y.w - x.w).slice(0, 80);
@@ -309,10 +310,16 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
       (adj.get(e.a) ?? adj.set(e.a, new Set()).get(e.a)!).add(e.b);
       (adj.get(e.b) ?? adj.set(e.b, new Set()).get(e.b)!).add(e.a);
     }
-    for (let it = 0; it < 150; it++) {
+    // keep a node fully inside the frame given its own radius (+ headroom for its label)
+    const clampXY = (n: { x: number; y: number; r: number }) => {
+      n.x = Math.max(n.r + 8, Math.min(W - n.r - 8, n.x));
+      n.y = Math.max(n.r + 20, Math.min(H - n.r - 8, n.y));
+    };
+    const PAD = 12; // min gap between two node edges
+    for (let it = 0; it < 240; it++) {
       for (const n of nodes) { n.vx *= 0.85; n.vy *= 0.85; }
       for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-        const a = nodes[i], b = nodes[j]; const dx = a.x - b.x, dy = a.y - b.y; const d = Math.hypot(dx, dy) || 1;
+        const a = nodes[i]!, b = nodes[j]!; const dx = a.x - b.x, dy = a.y - b.y; const d = Math.hypot(dx, dy) || 1;
         const rep = 4200 / (d * d); a.vx += (dx / d) * rep; a.vy += (dy / d) * rep; b.vx -= (dx / d) * rep; b.vy -= (dy / d) * rep;
       }
       for (const e of edges) {
@@ -321,10 +328,20 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
       }
       for (const n of nodes) {
         n.x += Math.max(-7, Math.min(7, n.vx)); n.y += Math.max(-7, Math.min(7, n.vy));
-        n.x = Math.max(40, Math.min(W - 40, n.x)); n.y = Math.max(28, Math.min(H - 24, n.y));
+        clampXY(n);
+      }
+      // collision resolution: push apart any two circles that overlap (position-based)
+      for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i]!, b = nodes[j]!; const dx = b.x - a.x, dy = b.y - a.y; const d = Math.hypot(dx, dy) || 0.01;
+        const min = a.r + b.r + PAD;
+        if (d < min) {
+          const push = (min - d) / 2, ux = dx / d, uy = dy / d;
+          a.x -= ux * push; a.y -= uy * push; b.x += ux * push; b.y += uy * push;
+          clampXY(a); clampXY(b);
+        }
       }
     }
-    const maxDeg = Math.max(...nodes.map((n) => n.degree), 1), maxW = Math.max(...edges.map((e) => e.w), 1);
+    const maxW = Math.max(...edges.map((e) => e.w), 1);
     return { W, H, nodes, edges, nmap, adj, maxDeg, maxW };
   }, [graph]);
 
