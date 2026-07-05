@@ -23,6 +23,15 @@ interface QA { question: string; answer: string | number; category: number }
 interface Sample { sample_id: string; conversation: Record<string, unknown>; qa: QA[] }
 
 function pct(s: number[], p: number) { return s.length ? s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)]! : 0; }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Retry a flaky async op (transient DashScope/Vertex 400/429/5xx) with linear backoff. */
+async function withRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < tries; i++) {
+    try { return await fn(); } catch (e) { last = e; await sleep(1500 * (i + 1)); }
+  }
+  throw last;
+}
 function sessions(conv: Record<string, unknown>) {
   return Object.keys(conv).filter((k) => /^session_\d+$/.test(k) && Array.isArray(conv[k]))
     .sort((a, b) => Number(a.split("_")[1]) - Number(b.split("_")[1]))
@@ -39,6 +48,7 @@ async function main() {
   console.log(`\n=== ENGRAM on LOCOMO (provider: ${name}) ===\nsamples: ${N}/${data.length}, cat 5 excluded\n`);
 
   const rows: { cat: number; correct: boolean; ms: number }[] = [];
+  let skipped = 0;
   for (let si = 0; si < N; si++) {
     const s = data[si]!;
     const agent = new MemoryAgent(provider, { retrieve: { candidates: 20, tokenBudget: 2000 }, reranker });
@@ -58,18 +68,25 @@ async function main() {
     const qas = s.qa.filter((q) => q.category !== 5).slice(0, qaLimit);
     for (const qa of qas) {
       const tq = Date.now();
-      const rec = await agent.recall(qa.question);
-      const ms = Date.now() - tq;
-      const ctx = rec.selected.map((m) => `- ${m.memory.text}`).join("\n") || "(none)";
-      const modelAnswer = await answer(provider, qa.question, ctx);
-      const verdict = await judge(provider, qa.question, String(qa.answer), modelAnswer, false);
-      rows.push({ cat: qa.category, correct: verdict.correct, ms });
-      if (process.env.LOCOMO_DEBUG) {
-        console.log(`${verdict.correct ? "✓" : "✗"} [${CAT[qa.category]}] ${qa.question} | gold: ${qa.answer}`);
-        console.log(`   ans: ${modelAnswer.replace(/\n/g, " ").slice(0, 100)}`);
+      try {
+        // Each external call retried on a transient blip; a QA that still fails is SKIPPED
+        // (not counted) rather than aborting the whole 10-conversation run.
+        const rec = await withRetry(() => agent.recall(qa.question));
+        const ms = Date.now() - tq;
+        const ctx = rec.selected.map((m) => `- ${m.memory.text}`).join("\n") || "(none)";
+        const modelAnswer = await withRetry(() => answer(provider, qa.question, ctx));
+        const verdict = await withRetry(() => judge(provider, qa.question, String(qa.answer), modelAnswer, false));
+        rows.push({ cat: qa.category, correct: verdict.correct, ms });
+        if (process.env.LOCOMO_DEBUG) {
+          console.log(`${verdict.correct ? "✓" : "✗"} [${CAT[qa.category]}] ${qa.question} | gold: ${qa.answer}`);
+          console.log(`   ans: ${modelAnswer.replace(/\n/g, " ").slice(0, 100)}`);
+        }
+      } catch (e) {
+        skipped++;
+        console.log(`  [${si + 1}] SKIP (transient): ${String((e as Error)?.message ?? e).slice(0, 80)}`);
       }
     }
-    console.log(`  [${si + 1}] ${rows.filter((r) => r.correct).length}/${rows.length} correct so far`);
+    console.log(`  [${si + 1}] ${rows.filter((r) => r.correct).length}/${rows.length} correct so far${skipped ? ` (${skipped} skipped)` : ""}`);
   }
 
   const overall = rows.filter((r) => r.correct).length / rows.length;
@@ -77,7 +94,7 @@ async function main() {
   for (const r of rows) { const e = byCat.get(r.cat) ?? { n: 0, c: 0 }; e.n++; e.c += r.correct ? 1 : 0; byCat.set(r.cat, e); }
   const lat = rows.map((r) => r.ms).sort((a, b) => a - b);
   console.log(`\n--- ENGRAM on LOCOMO — RESULTS (LLM-as-Judge) ---`);
-  console.log(`Overall J-accuracy: ${(overall * 100).toFixed(1)}%  (${rows.length} QA)   [Mem0 paper ≈ 66.9%]`);
+  console.log(`Overall J-accuracy: ${(overall * 100).toFixed(1)}%  (${rows.length} QA${skipped ? `, ${skipped} skipped on transient errors` : ""})   [Mem0 paper ≈ 66.9%]`);
   for (const [c, e] of [...byCat].sort((a, b) => a[0] - b[0])) console.log(`  ${String(CAT[c] ?? c).padEnd(12)} ${((e.c / e.n) * 100).toFixed(1)}%  (${e.c}/${e.n})`);
   console.log(`Recall latency: p50 ${pct(lat, 50)}ms  p95 ${pct(lat, 95)}ms`);
 
