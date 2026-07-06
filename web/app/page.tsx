@@ -98,7 +98,7 @@ export default function Page() {
         ))}
       </nav>
 
-      <Shared refresh={refresh} tab={tab} setTab={setTab} />
+      <Shared refresh={refresh} tab={tab} setTab={setTab} active={meta.active} />
 
       <footer className="footer footwrap">
         <span className="fitem"><span className="led" /> engine live</span>
@@ -112,22 +112,26 @@ export default function Page() {
   );
 }
 
-function Shared({ refresh, tab, setTab }: { refresh: () => void; tab: string; setTab: (t: any) => void }) {
+function Shared({ refresh, tab, setTab, active }: { refresh: () => void; tab: string; setTab: (t: any) => void; active: number }) {
   const [recall, setRecall] = useState<RecallResp | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
-  const ask = useCallback(async (query: string) => {
+  // returns the recall response so the chat thread can attach it; also updates the shared
+  // `recall` so the Memory-internals tab reflects the latest question.
+  const ask = useCallback(async (query: string): Promise<RecallResp> => {
     setBusy(true); setErr("");
     try {
       const r: RecallResp = await jpost("recall", { query });
-      if (r.error) { setErr(r.error); setRecall(null); } else { setRecall(r); }
-    } catch (e) { setErr(String(e)); } finally { setBusy(false); }
+      if (r.error) { setErr(r.error); } else { setRecall(r); }
+      return r;
+    } catch (e) { const er = { error: String(e) } as RecallResp; setErr(String(e)); return er; }
+    finally { setBusy(false); }
   }, []);
 
   return (
     <div className="fade" key={tab}>
-      {tab === "ask" && <AskTab recall={recall} busy={busy} err={err} ask={ask} refresh={refresh} setErr={setErr} goInternals={() => setTab("internals")} />}
+      {tab === "ask" && <AskTab ask={ask} active={active} refresh={refresh} setErr={setErr} goInternals={() => setTab("internals")} />}
       {tab === "internals" && <InternalsTab recall={recall} />}
       {tab === "graph" && <GraphForgetTab refresh={refresh} />}
       {tab === "locomo" && <LocomoTab ask={ask} recall={recall} busy={busy} />}
@@ -135,25 +139,42 @@ function Shared({ refresh, tab, setTab }: { refresh: () => void; tab: string; se
   );
 }
 
-/* ───────────────────────── Ingest & Ask ───────────────────────── */
-function AskTab({ recall, busy, err, ask, refresh, setErr, goInternals }: any) {
+/* ───────────────────────── Ingest & Ask (agent chat) ───────────────────────── */
+type Turn = { id: number; q: string; resp: RecallResp | null; error?: string; loading: boolean };
+let TURN_ID = 1;
+
+function AskTab({ ask, active, refresh, setErr }: any) {
   const [text, setText] = useState(SAMPLE_CONVO);
   const [mode, setMode] = useState<"raw" | "extract">("raw");
   const [ingBusy, setIngBusy] = useState(false);
   const [ingMsg, setIngMsg] = useState("");
   const [q, setQ] = useState("What shoes does Alex run in and why?");
+  const [thread, setThread] = useState<Turn[]>([]);
+  const [asking, setAsking] = useState(false);
+  const chatRef = useRef<HTMLDivElement | null>(null);
 
   const doIngest = async (preset = false) => {
     setIngBusy(true); setIngMsg(""); setErr("");
     try {
       const r = preset ? await jpost("ingest", { preset: true }) : await jpost("ingest", { text, mode });
-      if (r.error) setErr(r.error);
+      if (r.error) setIngMsg(`Error: ${r.error}`);
       else setIngMsg(preset
         ? `Loaded ${r.count} real pre-embedded memories (${r.ms}ms).`
         : `${mode === "raw" ? "Indexed" : "Extracted"} ${r.added} memories in ${r.ms}ms — store now ${r.stats.active}.`);
       refresh();
     } catch (e) { setErr(String(e)); } finally { setIngBusy(false); }
   };
+
+  const send = async () => {
+    const query = q.trim(); if (!query || asking) return;
+    const id = TURN_ID++;
+    setThread((t) => [...t, { id, q: query, resp: null, loading: true }]);
+    setQ(""); setAsking(true);
+    const r = await ask(query);
+    setThread((t) => t.map((m) => (m.id === id ? { ...m, resp: r?.error ? null : r, error: r?.error, loading: false } : m)));
+    setAsking(false);
+  };
+  useEffect(() => { chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: "smooth" }); }, [thread]);
 
   return (
     <div className="grid">
@@ -176,45 +197,127 @@ function AskTab({ recall, busy, err, ask, refresh, setErr, goInternals }: any) {
       </div>
 
       <div className="card">
-        <h3><span className="n">2</span> Ask the memory</h3>
-        <div className="sub">The router picks a retrieval strategy, packs to a token budget, then answers from only what it recalled.</div>
-        <input type="text" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !busy && ask(q)} placeholder="Ask a question…" />
-        <div className="row" style={{ marginTop: 13 }}>
-          <button className="btn" disabled={busy} onClick={() => ask(q)}>{busy ? <><span className="spinner" />recalling</> : "Ask"}</button>
-          {recall && <button className="btn ghost" onClick={goInternals}>See why →</button>}
+        <h3><span className="n">2</span> Memory agent</h3>
+        <div className="sub">Each message runs the real recall pipeline — watch it search, then answer from only what it retrieved.</div>
+        <div className="chat" ref={chatRef}>
+          {thread.length === 0 && (
+            <div className="askempty">
+              <div className="ic">◈</div>
+              <div className="t">Ask the agent anything about the ingested conversation. You'll see the retrieval pipeline run live, then a grounded answer.</div>
+            </div>
+          )}
+          {thread.map((m) => <ChatTurn key={m.id} m={m} active={active} />)}
         </div>
-        {err && <div className="err">{err}</div>}
-        {!recall && !err && (
-          <div className="askempty">
-            <div className="ic">◈</div>
-            <div className="t">Ask a question — the answer appears here, grounded only in the memories the engine recalls, with per-memory scores.</div>
-          </div>
-        )}
-        {recall && (
-          <div className="fade">
-            <div className="answer" style={{ marginTop: 16 }}>
-              <div className="lbl">Answer</div>
-              {recall.answer}
-            </div>
-            <div className="chips">
-              <span className="chip">route <b>{recall.routerKind}</b></span>
-              <span className="chip">reranked <b>{recall.reranked ? "yes" : "no"}</b></span>
-              <span className="chip">graph +<b>{recall.graphExpanded}</b></span>
-              <span className="chip">recall <b className="tnum">{recall.recallMs}ms</b></span>
-              <span className="chip">answer <b className="tnum">{recall.answerMs}ms</b></span>
-            </div>
-            <h3 style={{ marginTop: 6, marginBottom: 12 }}>Grounded in {recall.selected.length} memories</h3>
-            {recall.selected.slice(0, 4).map((m: Mem) => (
-              <div className="mem" key={m.id}>
-                <div className="txt">{m.text}</div>
-                <div className="meta"><span className="scorepill tnum">{m.score?.toFixed(2)}</span><span>{m.source}</span></div>
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="row" style={{ marginTop: 12 }}>
+          <input className="searchbox" type="text" value={q} onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && send()} placeholder="Message the memory agent…" />
+          <button className="btn" disabled={asking} onClick={send}>{asking ? <><span className="spinner" />…</> : "Send"}</button>
+        </div>
       </div>
     </div>
   );
+}
+
+const STEPS = ["embed query", "search memories", "BM25 + vector", "graph expand", "pack context", "answer"];
+function stepLabel(i: number, resp: RecallResp | null, active: number): string {
+  if (!resp) return STEPS[i]!;
+  switch (i) {
+    case 0: return "embed query";
+    case 1: return `search ${active.toLocaleString()}`;
+    case 2: return "BM25 + vector";
+    case 3: return resp.graphExpanded > 0 ? `graph +${resp.graphExpanded}` : `route ${resp.routerKind}`;
+    case 4: return `pack ${resp.selected.length}`;
+    case 5: return `answer ${resp.answerMs}ms`;
+    default: return STEPS[i]!;
+  }
+}
+
+function RecallPipeline({ live, resp, active }: { live?: boolean; resp?: RecallResp | null; active: number }) {
+  const [i, setI] = useState(0);
+  useEffect(() => { if (!live) return; const t = setInterval(() => setI((x) => (x + 1) % STEPS.length), 360); return () => clearInterval(t); }, [live]);
+  return (
+    <div className="pipe">
+      {STEPS.map((s, idx) => (
+        <span key={s} className={`pstep ${live ? (idx === i ? "on" : idx < i ? "done" : "") : "done"}`}>
+          <span className="pdot" />{stepLabel(idx, resp ?? null, active)}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function ChatTurn({ m, active }: { m: Turn; active: number }) {
+  return (
+    <>
+      <div className="uq">{m.q}</div>
+      <div className="aturn">
+        {m.loading ? <RecallPipeline live active={active} />
+          : m.error ? <div className="err">{m.error}</div>
+            : m.resp ? <AgentAnswer resp={m.resp} active={active} /> : null}
+      </div>
+    </>
+  );
+}
+
+function AgentAnswer({ resp, active }: { resp: RecallResp; active: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <RecallPipeline resp={resp} active={active} />
+      <div className="ans2">{resp.answer}</div>
+      <Trace resp={resp} />
+      <div className="grounded">
+        <span className="gtoggle" onClick={() => setOpen((o) => !o)}>{open ? "▾" : "▸"} grounded in {resp.selected.length} memories · {resp.recallMs}ms recall</span>
+        {open && resp.selected.slice(0, 5).map((mm) => (
+          <div className="mem" key={mm.id} style={{ marginTop: 8 }}>
+            <div className="txt">{mm.text}</div>
+            <div className="meta"><span className="scorepill tnum">{mm.score?.toFixed(2)}</span><span>{mm.source}</span></div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// animated retrieval trace: the query node pulling in the memories it hopped through
+function Trace({ resp }: { resp: RecallResp }) {
+  const nodes = resp.selected.slice(0, 6);
+  if (!nodes.length) return null;
+  const W = 540, H = 34 + nodes.length * 26, cx = 66, cy = H / 2;
+  const pts = nodes.map((m, i) => {
+    const t = nodes.length > 1 ? i / (nodes.length - 1) : 0.5;
+    return { x: W - 150, y: 22 + t * (H - 44), m };
+  });
+  const multi = resp.graphExpanded > 0;
+  return (
+    <div className="trace" style={{ marginTop: 10 }}>
+      <svg viewBox={`0 0 ${W} ${H}`}>
+        <defs><radialGradient id="qn" cx="35%" cy="30%"><stop offset="0%" stopColor="#7fb2f2" /><stop offset="100%" stopColor="#2a6fce" /></radialGradient></defs>
+        {pts.map((p, i) => (
+          <path key={i} className="tedge" style={{ animationDelay: `${i * 0.1}s` }}
+            d={`M ${cx} ${cy} C ${cx + 150} ${cy}, ${p.x - 150} ${p.y}, ${p.x} ${p.y}`}
+            stroke={multi && i < 2 ? "#9085e9" : "#3987e5"} strokeOpacity={0.55} strokeWidth={1.4} />
+        ))}
+        <g>
+          <circle cx={cx} cy={cy} r={21} fill="url(#qn)" stroke="#9cc6f7" strokeWidth={1.2} />
+          <text x={cx} y={cy + 5} textAnchor="middle" fill="#fff" fontSize={15}>◎</text>
+          <text x={cx} y={cy + 36} textAnchor="middle" fill="#8b93a7" fontSize={10}>query</text>
+        </g>
+        {pts.map((p, i) => (
+          <g key={i} className="tnode" style={{ animationDelay: `${0.28 + i * 0.1}s` }}>
+            <circle className="ring" cx={p.x} cy={p.y} r={8} fill={multi && i < 2 ? "#9085e9" : "#3987e5"} />
+            <circle cx={p.x} cy={p.y} r={8} fill="url(#qn)" stroke="#9cc6f7" strokeWidth={1} />
+            <text x={p.x + 15} y={p.y + 4} fill="#b8bcc5" fontSize={10.5}>{traceLabel(p.m)}</text>
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+function traceLabel(m: Mem): string {
+  const { speaker, body } = parseMem(m);
+  const snip = body.replace(/\s+/g, " ").slice(0, 30);
+  return (speaker ? `${speaker}: ` : "") + snip + (body.length > 30 ? "…" : "");
 }
 
 /* ───────────────────────── Memory internals ───────────────────────── */
