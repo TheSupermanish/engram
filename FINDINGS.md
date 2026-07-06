@@ -5,6 +5,33 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F14 — Retrieval-breadth ablation did NOT move the weak categories (negative result)
+
+**Claim:** widening retrieval (more candidates + bigger answer context + forced graph expansion)
+over the raw-episodic index does **not** improve accuracy — the weak categories are not
+retrieval-breadth-limited.
+
+**Evidence (conv-1, 152 QA, hybrid, same cached index, `CANDIDATES`/`TOKEN_BUDGET`/`FORCE_GRAPH`):**
+| config | overall | single | temporal | multi-hop | open-domain |
+|---|---|---|---|---|---|
+| baseline c20/t2000 | 59.2% | 75.7% (53/70) | 62.2% (23/37) | 31.3% (10/32) | 30.8% (4/13) |
+| wide c48/t4000/+graph | 58.6% | 74.3% (52/70) | 62.2% (23/37) | 37.5% (12/32) | 15.4% (2/13) |
+
+Overall **flat/slightly worse** (−0.6pt). Every category delta is within the **noise floor**:
+per-category Ns are tiny (open-domain 13, multi-hop 32) and the SAME baseline config scored
+61.8% earlier vs 59.2% here — **~2.6pt LLM-judge run-to-run variance**. So multi-hop +2q and
+open-domain −2q are not distinguishable from noise; if anything more candidates add distractors.
+
+**Takeaways:** (1) the cheap retrieval knob is exhausted — no win. (2) Moving multi-hop/open-domain
+needs *content* the raw turns lack → the **semantic-extraction layer** (distilled facts + triples),
+not more raw turns; temporal needs **date-aware retrieval** (parse query time, filter/sort by
+validFrom), which graph expansion doesn't address. (3) conv-1 ablations are **underpowered** —
+tiny category Ns + judge variance; real effects need more QA (≥3 conversations) per config.
+**Status:** ✅ negative result, honestly logged. **Next:** implement +semantic and a temporal
+retrieval path, evaluate on ≥3 conversations baseline-vs-variant to clear the noise floor.
+
+---
+
 ## F13 — ENGRAM full-LOCOMO headline: 60.6% over all 10 conversations (1,540 QA)
 
 **Claim:** the raw-episodic ENGRAM path scores **60.6%** LLM-as-judge on the *entire* LOCOMO
