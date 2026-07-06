@@ -36,7 +36,7 @@
   --critical: #d03b3b;
 
   --r-sm: 8px; --r-md: 12px; --r-lg: 16px;
-  --shadow: 0 1px 0 rgba(255,255,255,0.03) inset, 0 8px 30px rgba(0,0,0,0.35);
+  --shadow: 0 1px 0 rgba(255,255,255,0.04) inset, 0 12px 34px rgba(0,0,0,0.42);
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
@@ -53,10 +53,11 @@ body {
 .tnum { font-variant-numeric: tabular-nums; }
 .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; }
 
-.wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px 96px; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px 28px; display: flex; flex-direction: column; min-height: 100vh; }
 
 /* ── header ───────────────────────────────────────────────────────── */
-.top { display: flex; align-items: center; gap: 14px; padding: 26px 0 22px; flex-wrap: wrap; }
+.top { display: flex; align-items: center; gap: 14px; padding: 26px 0 20px; margin-bottom: 20px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--border); }
 .mark { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
   background: linear-gradient(145deg, #3987e5, #6a4de6); box-shadow: 0 6px 18px rgba(57,135,229,0.35);
   color: #fff; font-weight: 800; font-size: 17px; letter-spacing: -0.04em; }
@@ -94,8 +95,10 @@ body {
 /* ── layout / cards ───────────────────────────────────────────────── */
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
 @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
-  padding: 20px; box-shadow: var(--shadow); }
+.card { position: relative; background: linear-gradient(180deg, rgba(255,255,255,0.025), rgba(255,255,255,0) 130px), var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r-lg); padding: 20px; box-shadow: var(--shadow); }
+.card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 1px; border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.10), transparent); }
 .card h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
   font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .card h3 .n { width: 20px; height: 20px; border-radius: 6px; background: var(--accent-soft); color: var(--accent);
@@ -221,6 +224,16 @@ svg text { font-family: -apple-system, system-ui, sans-serif; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
 .legend .item { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
 .legend .dot { width: 9px; height: 9px; border-radius: 3px; }
+
+/* ── footer status bar (anchors the layout, fills the void) ───────── */
+.footer { margin-top: auto; padding-top: 20px; border-top: 1px solid var(--border);
+  display: flex; align-items: center; gap: 20px; flex-wrap: wrap; color: var(--faint); font-size: 12px; }
+.footwrap { margin-top: 44px; }
+.footer .fitem { display: inline-flex; align-items: center; gap: 7px; }
+.footer .fitem b { color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.footer .led { width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 3px rgba(12,163,12,0.16); }
+.footer .fspacer { flex: 1; }
+.footer .fbrand { font-family: var(--font-display, system-ui); color: var(--muted); }
 
 /* ── interactive explorer ─────────────────────────────────────────── */
 /* graph + memories side by side (graph gets more width; stacks under 1000px) */

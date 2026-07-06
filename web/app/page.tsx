@@ -99,6 +99,15 @@ export default function Page() {
       </nav>
 
       <Shared refresh={refresh} tab={tab} setTab={setTab} />
+
+      <footer className="footer footwrap">
+        <span className="fitem"><span className="led" /> engine live</span>
+        <span className="fitem">provider <b>{meta.provider || "…"}</b></span>
+        <span className="fitem">memories <b>{meta.active.toLocaleString()}</b></span>
+        <span className="fitem">LOCOMO <b>{meta.bench?.overall ?? "—"}</b> vs Mem0 66.9%</span>
+        <span className="fspacer" />
+        <span className="fitem fbrand">engram · research-grounded persistent memory</span>
+      </footer>
     </div>
   );
 }
