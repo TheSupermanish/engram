@@ -101,13 +101,14 @@ async function main() {
     if (doneIds.size) console.log(`Resuming: ${doneIds.size} cases already done (from ${RESULTS_PATH}).`);
   }
   let skipped = 0;
-  console.log(`\nEvaluating ${subset.length} cases (3-arm experiment, synthetic clock)...`);
+  const LP_CONC = Number(process.env.LP_CONC ?? 4); // cases evaluated in parallel (fit the ~10min window)
+  const pending = subset.filter((it) => it.caseId !== undefined && !doneIds.has(it.caseId));
+  console.log(`\nEvaluating ${pending.length} remaining of ${subset.length} cases (3-arm, conc=${LP_CONC})...`);
   let done = doneIds.size;
-  for (const item of subset) {
-    const { relation_type, cue_dialogue, trigger_query: trigger, time_gap, caseId } = item;
-    if (caseId === undefined) continue;
-    if (doneIds.has(caseId)) continue; // resume: already evaluated in a prior (killed) run
 
+  async function evalCase(item: LocoMoPlusEntry): Promise<void> {
+    const { relation_type, cue_dialogue, trigger_query: trigger, time_gap, caseId } = item;
+    if (caseId === undefined) return;
     try {
       const BASE = Date.UTC(2024, 0, 1);
       let clockMs = BASE;
@@ -162,6 +163,10 @@ async function main() {
         `  [WARN] Skipping case ${caseId} due to error: ${e instanceof Error ? e.message : String(e)}`
       );
     }
+  }
+
+  for (let i = 0; i < pending.length; i += LP_CONC) {
+    await Promise.all(pending.slice(i, i + LP_CONC).map(evalCase));
   }
 
   if (!results.length) {
