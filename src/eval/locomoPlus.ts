@@ -3,7 +3,7 @@
 import { loadEnv } from "../env.js";
 loadEnv();
 
-import { readFileSync } from "node:fs";
+import { readFileSync, appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { makeProvider } from "../providers/factory.js";
 import { MemoryAgent } from "../engine/memoryAgent.js";
@@ -74,20 +74,39 @@ async function main() {
     }
   }
 
-  const results: {
+  type CaseResult = {
+    caseId: number;
     relation_type: string;
     hitOn: boolean;
     hitGate: boolean;
     jOffScore: number;
     jOnScore: number;
     jGateScore: number;
-  }[] = [];
+  };
+  // Checkpointing: append each case result to a JSONL so a killed run RESUMES instead of losing
+  // everything. Re-running the same command (same LP_PER_TYPE) skips already-done cases.
+  const RESULTS_PATH =
+    process.env.LP_RESULTS ?? join(process.cwd(), ".data", `locomoplus_results_pt${LP_PER_TYPE}.jsonl`);
+  const results: CaseResult[] = [];
+  const doneIds = new Set<number>();
+  if (existsSync(RESULTS_PATH)) {
+    for (const line of readFileSync(RESULTS_PATH, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const r = JSON.parse(line) as CaseResult;
+        results.push(r);
+        doneIds.add(r.caseId);
+      } catch { /* skip malformed line */ }
+    }
+    if (doneIds.size) console.log(`Resuming: ${doneIds.size} cases already done (from ${RESULTS_PATH}).`);
+  }
   let skipped = 0;
   console.log(`\nEvaluating ${subset.length} cases (3-arm experiment, synthetic clock)...`);
-  let done = 0;
+  let done = doneIds.size;
   for (const item of subset) {
     const { relation_type, cue_dialogue, trigger_query: trigger, time_gap, caseId } = item;
     if (caseId === undefined) continue;
+    if (doneIds.has(caseId)) continue; // resume: already evaluated in a prior (killed) run
 
     try {
       const BASE = Date.UTC(2024, 0, 1);
@@ -122,7 +141,9 @@ async function main() {
         withRetry(() => judgeConstraint(provider, cue_dialogue, trigger, ansGate)),
       ]);
       
-      results.push({ relation_type, hitOn, hitGate, jOffScore: jOff.score, jOnScore: jOn.score, jGateScore: jGate.score });
+      const rec: CaseResult = { caseId, relation_type, hitOn, hitGate, jOffScore: jOff.score, jOnScore: jOn.score, jGateScore: jGate.score };
+      results.push(rec);
+      appendFileSync(RESULTS_PATH, JSON.stringify(rec) + "\n"); // checkpoint immediately
       if (++done % 10 === 0) console.log(`  ...evaluated ${done}/${subset.length}`);
 
       if (LP_DEBUG) {
