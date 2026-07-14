@@ -166,16 +166,32 @@ comes entirely from the `value` case where the constraint should change the resp
 direct confrontation; OFF fabricates/misapplies). Non-conflicting triggers pass in both arms. N=4 is
 not a result, only a pipeline check.
 
-### 5.5 Cognitive, isolated mode — 40 cases (10/type) — **PENDING**
-Command: `MEMORY_PROVIDER=gemini LP_PER_TYPE=10 npx tsx src/eval/locomoPlus.ts`
+### 5.5 Cognitive, isolated mode — 40 cases (10/type) — REAL
+Command: `MEMORY_PROVIDER=gemini LP_PER_TYPE=10 npx tsx src/eval/locomoPlus.ts` (Vertex Gemini,
+`gemini-2.5-flash`; own `judgeConstraint`). Run 2026-07-14.
 
 | relation_type | N | ACA-ON | ACA-OFF | Δ | retrieval-hit |
 |---|---|---|---|---|---|
-| causal | 10 | _pending_ | _pending_ | _pending_ | _pending_ |
-| state | 10 | _pending_ | _pending_ | _pending_ | _pending_ |
-| goal | 10 | _pending_ | _pending_ | _pending_ | _pending_ |
-| value | 10 | _pending_ | _pending_ | _pending_ | _pending_ |
-| **overall** | 40 | _pending_ | _pending_ | _pending_ | _pending_ |
+| causal | 10 | 100.0% | 100.0% | 0.0 | 90% |
+| state  | 10 | 70.0%  | 80.0%  | **−10.0** | 50% |
+| goal   | 10 | 85.0%  | 85.0%  | 0.0 | 100% |
+| value  | 10 | 80.0%  | 60.0%  | **+20.0** | 100% |
+| **overall** | 40 | **83.8%** | **81.3%** | **+2.5** | 85% |
+
+**Read (honest, mixed):** the aggregate lift is small (+2.5). It is **category-dependent**: ACA
+clearly helps where a constraint must *change* the response (**value +20**), is **neutral** where the
+trigger does not conflict with the constraint (causal/goal flat — a generic reply is already
+"consistent"), and **regresses on state (−10)**. State also has the lowest retrieval-hit (50%),
+so the regression co-occurs with the constraint often not being surfaced at all (extraction
+mis-typing state cues and/or `governs` mismatch) or, when surfaced, the model over-applying an
+only-loosely-relevant state. **Bottleneck = extraction/activation quality, not the injection idea.**
+
+**Critical caveat — absolute numbers are NOT paper-comparable and are optimistic.** 80%+ here vs the
+paper's 15–26% is because the isolated setting is trivial: exactly one relevant constraint stored, no
+long-context interference, and many triggers are non-conflicting so both arms pass. This measures the
+*answer-side value of applying a surfaced constraint* (a lower bound concentrated on conflicting
+cases), NOT selective retrieval under interference (that needs the concept-embedding fix, §6) and NOT
+the paper's judge. Treat +2.5 overall / +20 value / −10 state as **directional** at N=10 per cell.
 
 ---
 

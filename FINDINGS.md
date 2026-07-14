@@ -21,8 +21,13 @@ found (and logged) a concrete brittleness in the first cut.
 - **Isolated cognitive smoke (Vertex Gemini, N=4)**: ACA-ON 100% vs ACA-OFF 75% constraint-consistency
   (+25 pts), retrieval-hit 100%. Lift concentrated on the `value` case where the constraint should
   change the reply (ON steers to direct confrontation; OFF fabricates). N=4 = pipeline check only.
-- **40-case isolated run (10/type): PENDING** (`MEMORY_PROVIDER=gemini LP_PER_TYPE=10 …`). Fill in
-  PAPER.md §5.5 + RUNS-equivalent when it lands.
+- **40-case isolated run (10/type), Vertex Gemini, own judge**: overall ACA-ON **83.8%** vs OFF
+  **81.3%** (+2.5); category-dependent — **value +20** (constraint changes the advice), causal/goal
+  **flat** (non-conflicting triggers pass both arms), **state −10** (regression; state retrieval-hit
+  only 50%). Read: injection helps where a constraint must change behavior; the bottleneck is
+  extraction/activation quality (state mis-typed / governs mismatch), not the injection idea.
+  **Absolute 80%+ is NOT paper-comparable** (isolated = one constraint, no interference, non-conflict
+  triggers trivially pass) — it is an answer-side lower bound, not the paper's 15–26% interference+own-judge setting.
 
 **What's brittle (negative result, worth the paper):** at interference scale the associative path did
 **not** fire — every case got the top-importance constraints (the `standing` fallback), retrieval-hit
