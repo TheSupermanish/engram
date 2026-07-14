@@ -5,6 +5,42 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F16 — Cognitive memory (LoCoMo-Plus): ACA works end-to-end; naive lexical activation is brittle
+
+**Claim:** the real prize is **Level-2 cognitive memory** (state/goal/value/causal constraints), where
+similarity retrieval fails BY DESIGN (cue–trigger semantic disconnect) and specialized memory systems
+(Mem0 15.8, A-Mem 17.2 on LoCoMo-Plus) score *below* bare LLMs (gpt-4o 21.0, gemini-2.5-pro 26.1). We
+built **Associative Constraint Activation (ACA)** to attack it and validated the mechanism; we also
+found (and logged) a concrete brittleness in the first cut.
+
+**What works (evidence):**
+- **Offline deterministic proof** (`test:constraint`, no API): under a constructed disconnect,
+  similarity search misses the `vegetarian` constraint; ACA surfaces it via the `food` concept even
+  with a higher-importance *irrelevant* constraint filling the standing fallback, and injects it
+  labelled `[VALUE]`. Proves the associative path fires independent of the safety net.
+- **Isolated cognitive smoke (Vertex Gemini, N=4)**: ACA-ON 100% vs ACA-OFF 75% constraint-consistency
+  (+25 pts), retrieval-hit 100%. Lift concentrated on the `value` case where the constraint should
+  change the reply (ON steers to direct confrontation; OFF fabricates). N=4 = pipeline check only.
+- **40-case isolated run (10/type): PENDING** (`MEMORY_PROVIDER=gemini LP_PER_TYPE=10 …`). Fill in
+  PAPER.md §5.5 + RUNS-equivalent when it lands.
+
+**What's brittle (negative result, worth the paper):** at interference scale the associative path did
+**not** fire — every case got the top-importance constraints (the `standing` fallback), retrieval-hit
+tracked importance rank, not topical relevance. Root cause: `governs` concept tags vs the trigger's
+surface words are matched by **exact string**, but under the disconnect they rarely share tokens
+("airline/flight" vs "travel/vacation"). This is the benchmark's own thesis re-emerging. **Fix:**
+activate by concept **embedding** similarity (embed governs at ingest, embed trigger concepts at
+recall, cosine-match) or an LLM trigger-concept expansion — future work.
+
+**Status:** ✅ mechanism validated offline + isolated; ⏳ interference-scale needs the concept-semantic
+fix. **Caveats:** own Gemini judge (internal before/after, not paper-comparable); isolated mode is
+optimistic vs the paper's long-context setting; non-conflicting triggers pass in both arms so the lift
+is a lower bound. Full writeup in **PAPER.md**. Built via Gemini CLI (Vertex, gemini-2.5-pro),
+hardened by review (caught: associative path not firing, judge "incorrect"→correct substring bug, two
+unterminated string literals).
+
+---
+
 ## F15 — Reranker ON closes most of the Mem0 gap: 64.5% on conv-26 (rerank effect, NOT temporal)
 
 **Claim:** activating the cross-encoder reranker (the all-Qwen provider path) lifts conv-26 to

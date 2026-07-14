@@ -30,3 +30,32 @@ export async function answer(
     { temperature: 0 }
   );
 }
+
+/**
+ * Cognitive-response mode (LoCoMo-Plus). The user's latest message is NOT a factual question to
+ * look up — it is a situation the assistant should respond to while HONORING the user's remembered
+ * constraints (state/goal/value/preference), even though the message does not restate them. This is
+ * the "beyond-factual" behavior; abstention ("I don't have that information") is wrong here.
+ */
+const COGNITIVE_SYSTEM = `You are the user's long-term personal assistant. Below is what you remember
+about this user from earlier conversations. Standing constraints are labelled [STATE]/[GOAL]/[VALUE]/
+[PREFERENCE]; other lines are facts.
+The user has just sent a new message. Respond naturally and helpfully in ONE or TWO sentences.
+Crucially: if a remembered constraint is relevant, APPLY it — reflect their state, goal, value, or
+preference in your reply even though they did not restate it, and gently flag a conflict if their
+message runs against it. Never ask for information and never say you lack information; give your best
+response using what you remember.`;
+
+export async function answerCognitive(
+  llm: LLMProvider,
+  message: string,
+  memoryContext: string
+): Promise<string> {
+  return llm.chat(
+    [
+      { role: "system", content: COGNITIVE_SYSTEM },
+      { role: "user", content: `What I remember about the user:\n${memoryContext}\n\nThe user just said:\n${message}\n\nYour response:` },
+    ],
+    { temperature: 0 }
+  );
+}

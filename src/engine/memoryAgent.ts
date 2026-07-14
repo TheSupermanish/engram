@@ -188,7 +188,7 @@ export class MemoryAgent {
    */
   async recall(
     query: string,
-    opts: { reinforce?: boolean; route?: boolean; forceGraph?: boolean } = {}
+    opts: { reinforce?: boolean; route?: boolean; forceGraph?: boolean; useConstraints?: boolean } = {}
   ): Promise<RetrievalResult & { kind: string }> {
     const now = this.clock();
     const decision =
@@ -206,7 +206,7 @@ export class MemoryAgent {
         candidates: decision.candidates,
         useRerank: decision.useRerank,
         useGraph: opts.forceGraph || decision.useGraph,
-        useConstraints: this.useConstraints,
+        useConstraints: opts.useConstraints ?? this.useConstraints ?? false,
         tQuery: decision.tQuery,
         weights: this.weights,
       },
