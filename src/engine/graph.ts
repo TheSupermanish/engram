@@ -117,6 +117,19 @@ export class MemoryGraph {
     return this.entityToMemories.has(this.norm(phrase));
   }
 
+  /** Associative lookup: all memory ids linked to ANY of the given concepts/entities.
+   *  This is the concept -> memory direction (vs neighbors() which is memory -> memory), used by
+   *  cognitive-constraint activation: a query concept ("food") reaches the constraint that
+   *  governs it ("vegetarian") even when their TEXT is dissimilar. */
+  memoriesForEntities(entities: string[]): string[] {
+    const out = new Set<string>();
+    for (const e of entities) {
+      const set = this.entityToMemories.get(this.norm(e));
+      if (set) for (const id of set) out.add(id);
+    }
+    return [...out];
+  }
+
   /** IDF-like specificity: rare phrases (in few passages) get more seeding weight than hubs. */
   specificity(phrase: string): number {
     const n = this.entityToMemories.get(this.norm(phrase))?.size ?? 1;

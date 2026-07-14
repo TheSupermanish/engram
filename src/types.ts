@@ -40,6 +40,12 @@ export interface Memory {
   valid?: boolean;
   /** Id of the memory that superseded this one (provenance for knowledge-update). */
   supersededBy?: string;
+
+  // --- Cognitive constraints (Phase 1: associative activation)
+  /** What kind of memory this is. Defaults to 'episodic' if not set. */
+  kind?: "episodic" | "state" | "goal" | "value" | "preference";
+  /** For constraints, the concepts/situations this constraint governs. */
+  governs?: string[];
 }
 
 /** The operation the extractor decided to apply for a candidate fact. */
@@ -59,6 +65,18 @@ export interface ExtractionResult {
   /** When the fact became true — ISO date, relative phrase, or null. Resolved to validFrom
    *  against the session date in the agent (only it knows the turn's date). */
   validAt?: string | null;
+  /** The kind of memory extracted. */
+  kind?: "episodic" | "state" | "goal" | "value" | "preference";
+  /** For constraints, the concepts/situations this constraint governs. */
+  governs?: string[];
+}
+
+/** Kinds of memory that act as constraints, not just episodic facts. */
+export const CONSTRAINT_KINDS = ["state", "goal", "value", "preference"] as const;
+
+/** Type guard to check if a memory is a constraint. */
+export function isConstraint(m: Pick<Memory, "kind">): boolean {
+  return !!m.kind && (CONSTRAINT_KINDS as readonly string[]).includes(m.kind);
 }
 
 /** A memory returned from retrieval, with its computed ranking score. */

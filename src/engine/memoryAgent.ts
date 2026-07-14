@@ -12,7 +12,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Provider } from "../providers/provider.js";
-import type { Memory, ScoringWeights } from "../types.js";
+import { Memory, isConstraint, ScoringWeights } from "../types.js";
 import { DEFAULT_WEIGHTS } from "../types.js";
 import { InMemoryVectorStore, type VectorStore } from "../store/vectorStore.js";
 import { extractMemories } from "./extractor.js";
@@ -132,8 +132,14 @@ export class MemoryAgent {
           existing.entities = op.entities ?? existing.entities;
           existing.lastAccessedAt = now;
           existing.validFrom = validFrom;
+          existing.kind = op.kind ?? existing.kind;
+          existing.governs = op.governs ?? existing.governs;
+
           this.store.upsert(existing);
           this.graph.link(existing.id, existing.entities);
+          if (isConstraint(existing)) {
+            this.graph.link(existing.id, existing.governs ?? []);
+          }
           this.graph.addTriples(existing.id, op.triples ?? []);
           touched.push(existing);
           continue;
@@ -155,9 +161,14 @@ export class MemoryAgent {
         validFrom,
         validTo: null,
         valid: true,
+        kind: op.kind ?? "episodic",
+        governs: op.governs ?? [],
       };
       this.store.upsert(memory);
       this.graph.link(memory.id, memory.entities);
+      if (isConstraint(memory)) {
+        this.graph.link(memory.id, memory.governs ?? []);
+      }
       this.graph.addTriples(memory.id, op.triples ?? []);
       touched.push(memory);
     }
@@ -224,6 +235,20 @@ export class MemoryAgent {
       }
     }
     return { archived: ids.length };
+  }
+
+  /** Highest-importance standing constraints (goals/values/prefs), for always-on injection. */
+  standingConstraints(limit = 5): Memory[] {
+    return this.store
+      .all()
+      .filter(isConstraint)
+      .sort((a, b) => {
+        if (b.importance !== a.importance) {
+          return b.importance - a.importance;
+        }
+        return b.lastAccessedAt - a.lastAccessedAt;
+      })
+      .slice(0, limit);
   }
 
   stats() {

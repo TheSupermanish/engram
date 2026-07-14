@@ -15,6 +15,7 @@
     "test:forget": "tsx src/eval/forgetTest.ts",
     "test:temporal": "tsx src/eval/temporalTest.ts",
     "test:temporalrank": "tsx src/eval/temporalRankTest.ts",
+    "test:constraint": "tsx src/eval/constraintTest.ts",
     "verify": "tsx src/eval/verify.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
