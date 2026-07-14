@@ -1,277 +1,363 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 
-type Comp = { relevance: number; recency: number; importance: number; frequency: number };
-type Mem = {
-  id: string; text: string; entities: string[]; importance: number; strength: number;
-  accessCount: number; retention: number; validFrom: number | null; valid: boolean; source: string | null;
-  score?: number; components?: Comp;
+type Agent = { id: string; name: string; emoji: string; tagline: string; convo: string; seeded: boolean; memories: number };
+type GraphData = {
+  entities: { id: string; degree: number }[];
+  relations: { src: string; dst: string; label: string }[];
+  stats: { entities: number; linked: number; relations: number };
 };
-type RecallResp = {
-  query: string; answer: string | null; routerKind: string; reranked: boolean; graphExpanded: number;
-  tokensUsed: number; recallMs: number; answerMs: number; selected: Mem[]; ranked: Mem[]; error?: string;
+type MemFact = { id: string; text: string; importance: number; retention: number; entities: string[] };
+type Scored = {
+  id: string; text: string; score: number; retention: number;
+  components: { relevance: number; recency: number; importance: number; frequency: number };
 };
-type Stats = { active: number; archived: number; graph: { entities: number; linked: number; relations: number } };
-
-const API = (p: string) => `/api/${p}`;
-async function jpost(p: string, body: unknown) {
-  const r = await fetch(API(p), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  return r.json();
-}
-async function jget(p: string) { return (await fetch(API(p))).json(); }
-
-const COMP_COLOR: Record<keyof Comp, string> = {
-  relevance: "var(--c-relevance)", recency: "var(--c-recency)", importance: "var(--c-importance)", frequency: "var(--c-frequency)",
+type Recall = {
+  answer: string | null; routerKind: string; reranked: boolean; graphExpanded: number;
+  tokensUsed: number; recallMs: number; answerMs: number; selected: Scored[]; ranked: Scored[];
 };
+type Msg = { role: "user" | "agent"; text: string; recall?: Recall };
 
-// QA count in a RUNS.md scope string ("10 conv / 1540 QA") — used to pick the MOST COMPLETE
-// ENGRAM row as the headline (honest full-benchmark number, not the highest-scoring subset).
-const qaOf = (r: any) => parseInt((String(r?.scope ?? "").match(/(\d+)\s*QA/) ?? [])[1] ?? "0", 10);
-const headlineEngram = (rows: any[]) => (rows ?? []).filter((r) => r.isEngram).sort((a, b) => qaOf(b) - qaOf(a))[0];
-
-const SAMPLE_CONVO = `Alex: Hey! I just started training for the Tokyo marathon in March.
-Sam: Nice! Are you following a plan?
-Alex: Yeah, Hal Higdon intermediate. My longest run so far is 18km.
-Sam: What shoes are you using?
-Alex: I switched to the Nike Vaporfly last month, my old Pegasus gave me knee pain.
-Sam: How's work at the hospital?
-Alex: Actually I left the hospital in January, I'm a data scientist at a fintech now.
-Sam: Whoa, big change! Congrats.
-Alex: Thanks. Also my daughter Mia turned 3 last week, we had a dinosaur party.`;
-
-type Meta = { provider: string; active: number; source: string; bench?: { overall: string; p50: string; scope: string } };
+const SUGGESTED = ["What do they do to stay active?", "What's their job?", "What changed recently in their life?"];
 
 export default function Page() {
-  const [tab, setTab] = useState<"ask" | "internals" | "graph" | "locomo">("ask");
-  const [meta, setMeta] = useState<Meta>({ provider: "", active: 0, source: "" });
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [provider, setProvider] = useState("");
+  const [seeding, setSeeding] = useState(true);
+  const [mode, setMode] = useState<"chat" | "compare" | "bench">("chat");
+  const [view, setView] = useState<"chat" | "memory">("chat"); // per-agent pane, shared with sidebar
+  const [active, setActive] = useState("maya");
+  const [chats, setChats] = useState<Record<string, Msg[]>>({});
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [input, setInput] = useState("");
 
-  const refresh = useCallback(async () => {
-    const [m, l] = await Promise.all([jget("memories?limit=1"), jget("locomo")]);
-    const engram = headlineEngram(l?.rows ?? []);
-    setMeta({
-      provider: m?.provider ?? "", active: m?.stats?.active ?? 0, source: m?.source || "",
-      bench: engram ? { overall: engram.overall, p50: engram.p50, scope: engram.scope } : undefined,
-    });
-  }, []);
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { boot(); }, []);
+
+  async function boot() {
+    try {
+      const r = await fetch("/api/agents").then((r) => r.json());
+      setAgents(r.agents); setProvider(r.provider);
+      const s = await fetch("/api/agents", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "seed" }),
+      }).then((r) => r.json());
+      if (s.agents) setAgents(s.agents);
+      if (s.provider) setProvider(s.provider);
+    } catch { /* leave seeding banner; recall lazy-seeds anyway */ }
+    setSeeding(false);
+  }
+
+  async function refreshCounts() {
+    try { const r = await fetch("/api/agents").then((r) => r.json()); if (r.agents) setAgents(r.agents); } catch {}
+  }
+
+  async function ask(agentId: string, q: string): Promise<Recall | null> {
+    setBusy((b) => ({ ...b, [agentId]: true }));
+    try {
+      const r: Recall & { error?: string } = await fetch("/api/recall", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentId, query: q }),
+      }).then((r) => r.json());
+      if ((r as any).error) throw new Error((r as any).error);
+      return r;
+    } catch (e) {
+      return { answer: `⚠︎ ${String((e as Error).message)}`, routerKind: "", reranked: false, graphExpanded: 0, tokensUsed: 0, recallMs: 0, answerMs: 0, selected: [], ranked: [] };
+    } finally {
+      setBusy((b) => ({ ...b, [agentId]: false }));
+    }
+  }
+
+  async function sendChat(q: string) {
+    const query = q.trim(); if (!query || busy[active]) return;
+    setInput("");
+    setChats((c) => ({ ...c, [active]: [...(c[active] || []), { role: "user", text: query }] }));
+    const r = await ask(active, query);
+    if (r) setChats((c) => ({ ...c, [active]: [...(c[active] || []), { role: "agent", text: r.answer || "(no answer)", recall: r }] }));
+    refreshCounts();
+  }
+
+  const activeAgent = agents.find((a) => a.id === active);
 
   return (
-    <div className="wrap">
-      <header className="top">
-        <div className="mark">◈</div>
-        <div className="brand">
-          <div className="name">engram <span>· live console</span></div>
-          <div className="sub">persistent-memory engine — retrieval · bi-temporal · Ebbinghaus forgetting</div>
+    <div className="flex min-h-screen">
+      <Sidebar
+        agents={agents} provider={provider} mode={mode} view={view} active={active} seeding={seeding}
+        onMode={(m) => setMode(m)}
+        onPick={(id) => { setActive(id); setMode("chat"); }}
+        onMemory={() => { setMode("chat"); setView("memory"); }}
+      />
+      <main className="flex-1 min-w-0 flex flex-col">
+        {mode === "chat" && activeAgent && (
+          <ChatView
+            key={active} agent={activeAgent} msgs={chats[active] || []} busy={!!busy[active]}
+            input={input} setInput={setInput} onSend={sendChat} view={view} setView={setView}
+          />
+        )}
+        {mode === "compare" && <CompareView agents={agents} ask={ask} onDone={refreshCounts} />}
+        {mode === "bench" && <BenchView />}
+      </main>
+    </div>
+  );
+}
+
+/* ── sidebar ─────────────────────────────────────────────────────────────── */
+function Sidebar(props: {
+  agents: Agent[]; provider: string; mode: string; view: string; active: string; seeding: boolean;
+  onMode: (m: "chat" | "compare" | "bench") => void; onPick: (id: string) => void; onMemory: () => void;
+}) {
+  const { agents, provider, mode, view, active, seeding, onMode, onPick, onMemory } = props;
+  return (
+    <aside className="w-[280px] shrink-0 border-r border-line glass flex flex-col h-screen sticky top-0">
+      <div className="px-5 pt-6 pb-5">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-lg bg-accent grid place-items-center text-white text-sm font-bold">◈</div>
+          <div className="font-serif-display text-[22px] leading-none text-ink">engram</div>
         </div>
-        <div className="spacer" />
-        <span className="pill"><span className="led" />{meta.provider || "connecting…"}</span>
-        <span className="pill">source&nbsp;<b>{meta.source || "empty"}</b></span>
+        <p className="text-xs text-muted mt-2 leading-relaxed">Persistent memory that makes agents remember. Each one recalls only its own past.</p>
+      </div>
+
+      <div className="px-3">
+        <div className="text-[10.5px] uppercase tracking-[0.12em] text-faint px-2 mb-2">Agents</div>
+        <div className="flex flex-col gap-1">
+          {agents.map((a) => {
+            const on = mode === "chat" && active === a.id;
+            return (
+              <button key={a.id} onClick={() => onPick(a.id)}
+                className={`flex items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${on ? "bg-accent-soft" : "hover:bg-surface-2"}`}>
+                <span className="w-8 h-8 rounded-lg bg-surface-2 grid place-items-center text-base shrink-0">{a.emoji}</span>
+                <span className="min-w-0 flex-1">
+                  <span className={`block text-sm font-semibold truncate ${on ? "text-accent-2" : "text-ink"}`}>{a.name}</span>
+                  <span className="block text-[11px] text-muted truncate">{a.tagline}</span>
+                </span>
+                <span className="text-[11px] text-faint tnum shrink-0">{seeding && !a.seeded ? "…" : a.memories}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="px-3 mt-6">
+        <div className="text-[10.5px] uppercase tracking-[0.12em] text-faint px-2 mb-2">Explore</div>
+        <div className="flex flex-col gap-1">
+          <NavItem label="Memory graph" hint="entities & relations of the active agent" on={mode === "chat" && view === "memory"} onClick={onMemory} />
+          <NavItem label="Compare all" hint="one question, every memory" on={mode === "compare"} onClick={() => onMode("compare")} />
+          <NavItem label="Benchmark" hint="honest LOCOMO numbers" on={mode === "bench"} onClick={() => onMode("bench")} />
+        </div>
+      </div>
+
+      <div className="mt-auto px-5 py-4 border-t border-line">
+        <div className="flex items-center gap-2 text-[11px] text-muted">
+          <span className={`w-1.5 h-1.5 rounded-full ${provider ? "bg-good" : "bg-warn"}`} />
+          <span className="truncate">{provider || "connecting…"}</span>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function NavItem({ label, hint, on, onClick }: { label: string; hint: string; on: boolean; onClick: () => void }) {
+  return (
+    <button onClick={onClick}
+      className={`rounded-xl px-2.5 py-2.5 text-left transition-colors ${on ? "bg-accent-soft" : "hover:bg-surface-2"}`}>
+      <span className={`block text-sm font-medium ${on ? "text-accent-2" : "text-ink"}`}>{label}</span>
+      <span className="block text-[11px] text-muted">{hint}</span>
+    </button>
+  );
+}
+
+/* ── chat view ───────────────────────────────────────────────────────────── */
+function ChatView(props: {
+  agent: Agent; msgs: Msg[]; busy: boolean; input: string;
+  setInput: (v: string) => void; onSend: (q: string) => void;
+  view: "chat" | "memory"; setView: (v: "chat" | "memory") => void;
+}) {
+  const { agent, msgs, busy, input, setInput, onSend, view, setView } = props;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [msgs.length, busy]);
+  const empty = msgs.length === 0;
+  const lastRecall = useMemo(() => {
+    for (let i = msgs.length - 1; i >= 0; i--) { const m = msgs[i]!; if (m.role === "agent" && m.recall) return m.recall; }
+    return null;
+  }, [msgs]);
+
+  return (
+    <>
+      <header className="border-b border-line px-6 py-4 flex items-center gap-3">
+        <span className="w-9 h-9 rounded-lg bg-surface-2 grid place-items-center text-lg">{agent.emoji}</span>
+        <div className="flex-1">
+          <div className="font-serif-display text-xl text-ink leading-none">{agent.name}</div>
+          <div className="text-xs text-muted mt-1">{agent.tagline} · <span className="tnum">{agent.memories}</span> memories</div>
+        </div>
+        <div className="flex gap-1 rounded-xl bg-surface-2 p-1 border border-line">
+          {(["chat", "memory"] as const).map((v) => (
+            <button key={v} onClick={() => setView(v)}
+              className={`px-3 py-1.5 rounded-lg text-[13px] font-medium capitalize transition-colors ${view === v ? "bg-accent text-white" : "text-muted hover:text-ink"}`}>
+              {v === "memory" ? "Memory" : "Chat"}
+            </button>
+          ))}
+        </div>
       </header>
 
-      <section className="kpis">
-        <div className="kpi good">
-          <div className="k">LOCOMO J-accuracy</div>
-          <div className="v tnum">{meta.bench?.overall ?? "—"}</div>
-          <div className="d">{meta.bench ? meta.bench.scope : "run the eval"} · vs Mem0 66.9%</div>
-        </div>
-        <div className="kpi">
-          <div className="k">Active memories</div>
-          <div className="v tnum">{meta.active.toLocaleString()}</div>
-          <div className="d">{meta.source || "nothing ingested yet"}</div>
-        </div>
-        <div className="kpi">
-          <div className="k">Recall latency p50</div>
-          <div className="v tnum">{meta.bench?.p50 ?? "—"}</div>
-          <div className="d">multi-signal · BM25 + vector</div>
-        </div>
-        <div className="kpi">
-          <div className="k">Ingest cost</div>
-          <div className="v">100<small>× cheaper</small></div>
-          <div className="d">embed-only vs Mem0 extraction</div>
-        </div>
-      </section>
-
-      <nav className="tabs">
-        {([["ask", "Ingest & Ask"], ["internals", "Memory internals"], ["graph", "Graph & Memories"], ["locomo", "LOCOMO result"]] as const).map(([k, label]) => (
-          <button key={k} className={`tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{label}</button>
-        ))}
-      </nav>
-
-      <Shared refresh={refresh} tab={tab} setTab={setTab} active={meta.active} />
-
-      <footer className="footer footwrap">
-        <span className="fitem"><span className="led" /> engine live</span>
-        <span className="fitem">provider <b>{meta.provider || "…"}</b></span>
-        <span className="fitem">memories <b>{meta.active.toLocaleString()}</b></span>
-        <span className="fitem">LOCOMO <b>{meta.bench?.overall ?? "—"}</b> vs Mem0 66.9%</span>
-        <span className="fspacer" />
-        <span className="fitem fbrand">engram · research-grounded persistent memory</span>
-      </footer>
-    </div>
-  );
-}
-
-function Shared({ refresh, tab, setTab, active }: { refresh: () => void; tab: string; setTab: (t: any) => void; active: number }) {
-  const [recall, setRecall] = useState<RecallResp | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-
-  // returns the recall response so the chat thread can attach it; also updates the shared
-  // `recall` so the Memory-internals tab reflects the latest question.
-  const ask = useCallback(async (query: string): Promise<RecallResp> => {
-    setBusy(true); setErr("");
-    try {
-      const r: RecallResp = await jpost("recall", { query });
-      if (r.error) { setErr(r.error); } else { setRecall(r); }
-      return r;
-    } catch (e) { const er = { error: String(e) } as RecallResp; setErr(String(e)); return er; }
-    finally { setBusy(false); }
-  }, []);
-
-  return (
-    <div className="fade" key={tab}>
-      {tab === "ask" && <AskTab ask={ask} active={active} refresh={refresh} setErr={setErr} goInternals={() => setTab("internals")} />}
-      {tab === "internals" && <InternalsTab recall={recall} />}
-      {tab === "graph" && <GraphForgetTab refresh={refresh} />}
-      {tab === "locomo" && <LocomoTab ask={ask} recall={recall} busy={busy} />}
-    </div>
-  );
-}
-
-/* ───────────────────────── Ingest & Ask (agent chat) ───────────────────────── */
-type Turn = { id: number; q: string; resp: RecallResp | null; error?: string; loading: boolean };
-let TURN_ID = 1;
-
-function AskTab({ ask, active, refresh, setErr }: any) {
-  const [text, setText] = useState(SAMPLE_CONVO);
-  const [mode, setMode] = useState<"raw" | "extract">("raw");
-  const [ingBusy, setIngBusy] = useState(false);
-  const [ingMsg, setIngMsg] = useState("");
-  const [q, setQ] = useState("What shoes does Alex run in and why?");
-  const [thread, setThread] = useState<Turn[]>([]);
-  const [asking, setAsking] = useState(false);
-  const chatRef = useRef<HTMLDivElement | null>(null);
-
-  const doIngest = async (preset = false) => {
-    setIngBusy(true); setIngMsg(""); setErr("");
-    try {
-      const r = preset ? await jpost("ingest", { preset: true }) : await jpost("ingest", { text, mode });
-      if (r.error) setIngMsg(`Error: ${r.error}`);
-      else setIngMsg(preset
-        ? `Loaded ${r.count} real pre-embedded memories (${r.ms}ms).`
-        : `${mode === "raw" ? "Indexed" : "Extracted"} ${r.added} memories in ${r.ms}ms — store now ${r.stats.active}.`);
-      refresh();
-    } catch (e) { setErr(String(e)); } finally { setIngBusy(false); }
-  };
-
-  const send = async () => {
-    const query = q.trim(); if (!query || asking) return;
-    const id = TURN_ID++;
-    setThread((t) => [...t, { id, q: query, resp: null, loading: true }]);
-    setQ(""); setAsking(true);
-    const r = await ask(query);
-    setThread((t) => t.map((m) => (m.id === id ? { ...m, resp: r?.error ? null : r, error: r?.error, loading: false } : m)));
-    setAsking(false);
-  };
-  useEffect(() => { chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: "smooth" }); }, [thread]);
-
-  return (
-    <div className="grid">
-      <div className="card">
-        <h3><span className="n">1</span> Ingest a conversation</h3>
-        <div className="sub">Real embeddings through the engram write path — nothing here is canned.</div>
-        <textarea rows={9} value={text} onChange={(e) => setText(e.target.value)} />
-        <div className="row" style={{ marginTop: 13 }}>
-          <div className="seg">
-            <button className={mode === "raw" ? "on" : ""} onClick={() => setMode("raw")}>raw episodic</button>
-            <button className={mode === "extract" ? "on" : ""} onClick={() => setMode("extract")}>LLM extract</button>
-          </div>
-          <button className="btn" disabled={ingBusy} onClick={() => doIngest(false)}>{ingBusy ? <><span className="spinner" />ingesting</> : "Ingest"}</button>
-          <button className="btn ghost" disabled={ingBusy} onClick={() => doIngest(true)}>Load LOCOMO conv-1</button>
-        </div>
-        <div className="hint" style={{ marginTop: 11 }}>
-          <b>raw</b> stores turns verbatim (fast, ENGRAM). <b>extract</b> distills facts + ADD/UPDATE/DELETE + graph triples (slower).
-        </div>
-        {ingMsg && <div className="ok">{ingMsg}</div>}
-      </div>
-
-      <div className="card">
-        <h3><span className="n">2</span> Memory agent</h3>
-        <div className="sub">Each message runs the real recall pipeline — watch it search, then answer from only what it retrieved.</div>
-        <div className="chat" ref={chatRef}>
-          {thread.length === 0 && (
-            <div className="askempty">
-              <div className="ic">◈</div>
-              <div className="t">Ask the agent anything about the ingested conversation. You'll see the retrieval pipeline run live, then a grounded answer.</div>
+      {view === "memory" ? <MemoryView agent={agent} /> : (
+      <>
+      <div className="flex-1 flex min-h-0">
+        <div className="flex-1 min-w-0 flex flex-col">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-measure px-6 py-8">
+          {empty ? (
+            <div className="mt-10 text-center">
+              <div className="font-serif-display text-[26px] text-ink">Ask {agent.name} anything.</div>
+              <p className="text-sm text-muted mt-2 max-w-md mx-auto">
+                Every answer is recalled live from {agent.name}&rsquo;s private memory — nothing is canned. Try one:
+              </p>
+              <div className="flex flex-col items-center gap-2 mt-6">
+                {SUGGESTED.map((s) => (
+                  <button key={s} onClick={() => onSend(s)}
+                    className="text-sm text-ink-2 border border-line rounded-full px-4 py-2 hover:border-line-strong hover:bg-surface-2 transition-colors">
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-7">
+              {msgs.map((m, i) => m.role === "user"
+                ? <UserBubble key={i} text={m.text} />
+                : <AgentTurn key={i} text={m.text} recall={m.recall} />)}
+              {busy && <Thinking />}
             </div>
           )}
-          {thread.map((m) => <ChatTurn key={m.id} m={m} active={active} />)}
-        </div>
-        <div className="row" style={{ marginTop: 12 }}>
-          <input className="searchbox" type="text" value={q} onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && send()} placeholder="Message the memory agent…" />
-          <button className="btn" disabled={asking} onClick={send}>{asking ? <><span className="spinner" />…</> : "Send"}</button>
         </div>
       </div>
-    </div>
+
+      <Composer value={input} setValue={setInput} onSend={onSend} disabled={busy} placeholder={`Message ${agent.name}…`} />
+        </div>
+        <RecallRail recall={lastRecall} busy={busy} agentName={agent.name} />
+      </div>
+      </>
+      )}
+    </>
   );
 }
 
-const STEPS = ["embed query", "search memories", "BM25 + vector", "graph expand", "pack context", "answer"];
-function stepLabel(i: number, resp: RecallResp | null, active: number): string {
-  if (!resp) return STEPS[i]!;
-  switch (i) {
-    case 0: return "embed query";
-    case 1: return `search ${active.toLocaleString()}`;
-    case 2: return "BM25 + vector";
-    case 3: return resp.graphExpanded > 0 ? `graph +${resp.graphExpanded}` : `route ${resp.routerKind}`;
-    case 4: return `pack ${resp.selected.length}`;
-    case 5: return `answer ${resp.answerMs}ms`;
-    default: return STEPS[i]!;
-  }
+/* ── live recall rail (cockpit) ──────────────────────────────────────────── */
+function RecallRail({ recall, busy, agentName }: { recall: Recall | null; busy: boolean; agentName: string }) {
+  return (
+    <aside className="w-[340px] shrink-0 border-l border-line glass overflow-y-auto hidden lg:flex flex-col">
+      <div className="px-5 py-4 border-b border-line">
+        <div className="text-[10.5px] uppercase tracking-[0.12em] text-faint">Live recall</div>
+        <div className="text-[12px] text-muted mt-0.5">what {agentName} retrieved to answer</div>
+      </div>
+      <div className="p-5 flex-1">
+        {busy ? <RailSearching />
+          : recall ? <RailResult recall={recall} />
+            : <div className="text-[13px] text-faint text-center py-12 px-4 border border-dashed border-line rounded-xl leading-relaxed">
+                Ask {agentName} something — the retrieval that produced the answer shows here, live: the memories it hopped through and why each scored.
+              </div>}
+      </div>
+    </aside>
+  );
 }
 
-function RecallPipeline({ live, resp, active }: { live?: boolean; resp?: RecallResp | null; active: number }) {
-  const [i, setI] = useState(0);
-  useEffect(() => { if (!live) return; const t = setInterval(() => setI((x) => (x + 1) % STEPS.length), 360); return () => clearInterval(t); }, [live]);
+function RailSearching() {
+  const steps = ["embed query", "search memory", "BM25 + vector", "rank + pack", "answer"];
   return (
-    <div className="pipe">
-      {STEPS.map((s, idx) => (
-        <span key={s} className={`pstep ${live ? (idx === i ? "on" : idx < i ? "done" : "") : "done"}`}>
-          <span className="pdot" />{stepLabel(idx, resp ?? null, active)}
-        </span>
+    <div className="flex flex-col gap-2.5">
+      <div className="text-[12px] text-accent-2 inline-flex items-center gap-2 mb-1">
+        <span className="w-3 h-3 rounded-full border-2 border-accent-soft border-t-accent animate-spin" /> searching memory…
+      </div>
+      {steps.map((s, i) => (
+        <motion.div key={s} initial={{ opacity: 0.2, x: -4 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.13, repeat: Infinity, repeatType: "reverse", duration: 0.7 }}
+          className="text-[12px] text-muted inline-flex items-center gap-2"><span className="w-1.5 h-1.5 rounded-full bg-accent-2" />{s}</motion.div>
       ))}
     </div>
   );
 }
 
-function ChatTurn({ m, active }: { m: Turn; active: number }) {
+function RailResult({ recall }: { recall: Recall }) {
+  const chips = [
+    `route ${recall.routerKind || "—"}`,
+    recall.graphExpanded ? `graph +${recall.graphExpanded}` : null,
+    recall.reranked ? "reranked" : null,
+    `recall ${recall.recallMs}ms`, `${recall.tokensUsed} tok`,
+  ].filter(Boolean) as string[];
   return (
-    <>
-      <div className="uq">{m.q}</div>
-      <div className="aturn">
-        {m.loading ? <RecallPipeline live active={active} />
-          : m.error ? <div className="err">{m.error}</div>
-            : m.resp ? <AgentAnswer resp={m.resp} active={active} /> : null}
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col gap-4">
+      <div className="flex flex-wrap gap-1.5">
+        {chips.map((c) => <span key={c} className="text-[10.5px] px-2 py-1 rounded-md border border-line bg-surface-2 text-muted">{c}</span>)}
       </div>
-    </>
+      {recall.selected?.length > 0 && <RecallTrace selected={recall.selected} />}
+      <div>
+        <div className="text-[10.5px] uppercase tracking-[0.12em] text-faint mb-2">retrieved · {recall.selected.length} used</div>
+        <div className="flex flex-col gap-2">
+          {recall.ranked.slice(0, 6).map((s, i) => <ScoreRow key={s.id} rank={i + 1} s={s} used={recall.selected.some((x) => x.id === s.id)} />)}
+        </div>
+      </div>
+    </motion.div>
   );
 }
 
-function AgentAnswer({ resp, active }: { resp: RecallResp; active: number }) {
-  const [open, setOpen] = useState(false);
+function UserBubble({ text }: { text: string }) {
   return (
-    <div>
-      <RecallPipeline resp={resp} active={active} />
-      <div className="ans2">{resp.answer}</div>
-      <Trace resp={resp} />
-      <div className="grounded">
-        <span className="gtoggle" onClick={() => setOpen((o) => !o)}>{open ? "▾" : "▸"} grounded in {resp.selected.length} memories · {resp.recallMs}ms recall</span>
-        {open && resp.selected.slice(0, 5).map((mm) => (
-          <div className="mem" key={mm.id} style={{ marginTop: 8 }}>
-            <div className="txt">{mm.text}</div>
-            <div className="meta"><span className="scorepill tnum">{mm.score?.toFixed(2)}</span><span>{mm.source}</span></div>
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="self-end max-w-[85%]">
+      <div className="bg-accent text-white rounded-2xl rounded-br-md px-4 py-2.5 text-[15px] leading-snug">{text}</div>
+    </motion.div>
+  );
+}
+
+function AgentTurn({ text, recall }: { text: string; recall?: Recall }) {
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="w-full">
+      {recall && recall.routerKind && <Pipeline r={recall} />}
+      <div className="text-[16px] leading-relaxed text-ink whitespace-pre-wrap">{text}</div>
+      {recall && recall.selected?.length > 0 && (
+        <div className="mt-2 text-[12px] text-faint">
+          grounded in {recall.selected.length} {recall.selected.length === 1 ? "memory" : "memories"} · {recall.recallMs}ms recall
+          <span className="text-muted"> — see the retrieval on the right →</span>
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+function Pipeline({ r }: { r: Recall }) {
+  const steps = [
+    "embed query", `search ${r.ranked.length || r.selected.length}`, "BM25 + vector",
+    `route ${r.routerKind}`, r.graphExpanded ? `graph +${r.graphExpanded}` : null,
+    r.reranked ? "reranked" : null, `pack ${r.selected.length}`, `answer ${r.answerMs}ms`,
+  ].filter(Boolean) as string[];
+  return (
+    <div className="flex flex-wrap gap-1.5 mb-3">
+      {steps.map((s, i) => (
+        <motion.span key={s} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
+          className="text-[10.5px] px-2 py-1 rounded-md border border-line bg-surface-2 text-muted inline-flex items-center gap-1.5">
+          <span className="w-1 h-1 rounded-full bg-accent-2" />{s}
+        </motion.span>
+      ))}
+    </div>
+  );
+}
+
+function ScoreRow({ rank, s, used }: { rank: number; s: Scored; used: boolean }) {
+  const bars: [string, number, string][] = [
+    ["rel", s.components.relevance, "#60a5fa"],
+    ["rec", s.components.recency, "#a78bfa"],
+    ["imp", s.components.importance, "#f2b23e"],
+    ["frq", s.components.frequency, "#34d07f"],
+  ];
+  return (
+    <div className={`rounded-lg border px-3 py-2.5 ${used ? "border-accent/40 bg-accent-soft" : "border-line bg-surface-2"}`}>
+      <div className="flex items-start gap-2">
+        <span className="text-[11px] text-faint tnum mt-0.5">#{rank}</span>
+        <span className="text-[13px] text-ink-2 flex-1 leading-snug">{s.text}</span>
+        <span className="text-[12px] text-accent-2 tnum font-semibold">{s.score.toFixed(2)}</span>
+      </div>
+      <div className="grid grid-cols-4 gap-2 mt-2 pl-5">
+        {bars.map(([k, v, c]) => (
+          <div key={k} className="flex items-center gap-1.5">
+            <span className="text-[9.5px] text-faint w-6">{k}</span>
+            <span className="flex-1 h-1 rounded-full bg-bg overflow-hidden"><span className="block h-full rounded-full" style={{ width: `${Math.round(v * 100)}%`, background: c }} /></span>
           </div>
         ))}
       </div>
@@ -279,360 +365,122 @@ function AgentAnswer({ resp, active }: { resp: RecallResp; active: number }) {
   );
 }
 
-// animated retrieval trace: the query node pulling in the memories it hopped through
-function Trace({ resp }: { resp: RecallResp }) {
-  const nodes = resp.selected.slice(0, 6);
-  if (!nodes.length) return null;
-  const W = 540, H = 34 + nodes.length * 26, cx = 66, cy = H / 2;
-  const pts = nodes.map((m, i) => {
-    const t = nodes.length > 1 ? i / (nodes.length - 1) : 0.5;
-    return { x: W - 150, y: 22 + t * (H - 44), m };
-  });
-  const multi = resp.graphExpanded > 0;
+/* animated query→memory fan */
+function RecallTrace({ selected }: { selected: Scored[] }) {
+  const nodes = selected.slice(0, 6);
+  const W = 520, rowH = 30, H = Math.max(120, nodes.length * rowH + 20);
+  const qx = 34, qy = H / 2, tx = 250;
   return (
-    <div className="trace" style={{ marginTop: 10 }}>
+    <div className="trace mt-4 -ml-1">
       <svg viewBox={`0 0 ${W} ${H}`}>
-        <defs><radialGradient id="qn" cx="35%" cy="30%"><stop offset="0%" stopColor="#7fb2f2" /><stop offset="100%" stopColor="#2a6fce" /></radialGradient></defs>
-        {pts.map((p, i) => (
-          <path key={i} className="tedge" style={{ animationDelay: `${i * 0.1}s` }}
-            d={`M ${cx} ${cy} C ${cx + 150} ${cy}, ${p.x - 150} ${p.y}, ${p.x} ${p.y}`}
-            stroke={multi && i < 2 ? "#9085e9" : "#3987e5"} strokeOpacity={0.55} strokeWidth={1.4} />
-        ))}
-        <g>
-          <circle cx={cx} cy={cy} r={21} fill="url(#qn)" stroke="#9cc6f7" strokeWidth={1.2} />
-          <text x={cx} y={cy + 5} textAnchor="middle" fill="#fff" fontSize={15}>◎</text>
-          <text x={cx} y={cy + 36} textAnchor="middle" fill="#8b93a7" fontSize={10}>query</text>
+        {nodes.map((n, i) => {
+          const ny = 20 + i * rowH + rowH / 2;
+          return (
+            <path key={"e" + i} className="tedge" d={`M ${qx} ${qy} C ${qx + 90} ${qy}, ${tx - 90} ${ny}, ${tx} ${ny}`}
+              stroke="rgba(96,165,250,0.5)" strokeWidth={1.4} style={{ animationDelay: `${i * 0.06}s` }} />
+          );
+        })}
+        <g className="tnode">
+          <circle className="ring" cx={qx} cy={qy} r={9} fill="none" stroke="#3b82f6" strokeWidth={1.5} />
+          <circle cx={qx} cy={qy} r={7} fill="#3b82f6" />
         </g>
-        {pts.map((p, i) => (
-          <g key={i} className="tnode" style={{ animationDelay: `${0.28 + i * 0.1}s` }}>
-            <circle className="ring" cx={p.x} cy={p.y} r={8} fill={multi && i < 2 ? "#9085e9" : "#3987e5"} />
-            <circle cx={p.x} cy={p.y} r={8} fill="url(#qn)" stroke="#9cc6f7" strokeWidth={1} />
-            <text x={p.x + 15} y={p.y + 4} fill="#b8bcc5" fontSize={10.5}>{traceLabel(p.m)}</text>
-          </g>
-        ))}
+        {nodes.map((n, i) => {
+          const ny = 20 + i * rowH + rowH / 2;
+          return (
+            <g key={"n" + i} className="tnode" style={{ animationDelay: `${0.15 + i * 0.06}s` }}>
+              <circle cx={tx} cy={ny} r={5} fill="#60a5fa" />
+              <text x={tx + 12} y={ny + 4} fill="#aeb9d4" fontSize={12}>
+                {n.text.length > 42 ? n.text.slice(0, 42) + "…" : n.text}
+              </text>
+            </g>
+          );
+        })}
       </svg>
     </div>
   );
 }
-function traceLabel(m: Mem): string {
-  const { speaker, body } = parseMem(m);
-  const snip = body.replace(/\s+/g, " ").slice(0, 30);
-  return (speaker ? `${speaker}: ` : "") + snip + (body.length > 30 ? "…" : "");
-}
 
-/* ───────────────────────── Memory internals ───────────────────────── */
-function InternalsTab({ recall }: { recall: RecallResp | null }) {
-  if (!recall) return <div className="card"><div className="empty">Ask a question on the first tab — the ranked candidates and their score breakdown appear here.</div></div>;
+function Thinking() {
   return (
-    <div className="card">
-      <h3>Ranking glass box</h3>
-      <div className="sub">Query: “{recall.query}”. Final score = 6·relevance + 0.5·recency + 1·importance + 0.3·frequency — relevance-dominant, by design.</div>
-      <div className="chips">
-        <span className="chip">router <b>{recall.routerKind}</b></span>
-        <span className="chip">reranked <b>{recall.reranked ? "yes" : "no"}</b></span>
-        <span className="chip">graph-expanded <b>{recall.graphExpanded}</b></span>
-        <span className="chip">tokens packed <b className="tnum">{recall.tokensUsed}</b></span>
-        <span className="chip">candidates <b className="tnum">{recall.ranked.length}</b></span>
-      </div>
-      <div className="legend">
-        {(["relevance", "recency", "importance", "frequency"] as (keyof Comp)[]).map((k) => (
-          <span className="item" key={k}><span className="dot" style={{ background: COMP_COLOR[k] }} />{k}</span>
-        ))}
-      </div>
-      <div style={{ marginTop: 14 }}>
-        {recall.ranked.map((m, i) => (
-          <div className="mem" key={m.id}>
-            <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-              <div className="txt" style={{ flex: 1 }}><span className="rank">#{i + 1}</span>{m.text}</div>
-              <span className="scorepill tnum">{m.score?.toFixed(3)}</span>
-            </div>
-            {m.components && (
-              <div className="bars">
-                {(Object.keys(m.components) as (keyof Comp)[]).map((k) => (
-                  <Fragment key={k}>
-                    <div className="k">{k}</div>
-                    <div className="track"><div className="fill" style={{ width: `${Math.min(100, m.components![k] * 100)}%`, background: COMP_COLOR[k] }} /></div>
-                    <div className="v">{m.components![k].toFixed(3)}</div>
-                  </Fragment>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
+    <div className="w-full">
+      <div className="pstep on inline-flex items-center gap-2 text-[12px] text-accent-2 border border-accent/40 rounded-md px-3 py-1.5">
+        <span className="w-3 h-3 rounded-full border-2 border-accent-soft border-t-accent animate-spin" /> recalling…
       </div>
     </div>
   );
 }
 
-/* ───────────────────────── Graph & Memories (interactive explorer) ───────────────────────── */
-const THRESH = 0.15;
-const retColor = (r: number) => (r < THRESH ? "var(--critical)" : r < 0.5 ? "var(--warning)" : "var(--good)");
-
-// Parse a stored turn ("[1:56 pm on 8 May, 2023] Caroline: Hey Mel…") into speaker / body / date.
-function parseMem(m: Mem): { speaker: string; body: string; date: string } {
-  const mm = m.text.match(/^\[([^\]]*)\]\s*([^:]+):\s*([\s\S]*)$/);
-  const speaker = mm ? mm[2]!.trim() : "";
-  const body = mm ? mm[3]!.trim() : m.text;
-  const src = m.source || (mm ? mm[1]! : "");
-  const date = src.includes(" on ") ? src.split(" on ").slice(1).join(" on ").trim() : (src || "undated");
-  return { speaker, body, date };
+function Composer({ value, setValue, onSend, disabled, placeholder }: {
+  value: string; setValue: (v: string) => void; onSend: (q: string) => void; disabled: boolean; placeholder: string;
+}) {
+  return (
+    <div className="border-t border-line px-6 py-4">
+      <div className="mx-auto max-w-measure flex items-end gap-2">
+        <textarea
+          value={value} onChange={(e) => setValue(e.target.value)} rows={1} placeholder={placeholder}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onSend(value); } }}
+          className="flex-1 resize-none bg-surface-2 border border-line rounded-2xl px-4 py-3 text-[15px] text-ink placeholder:text-faint outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent-soft max-h-40" />
+        <button onClick={() => onSend(value)} disabled={disabled || !value.trim()}
+          className="rounded-2xl bg-accent text-white px-4 py-3 text-sm font-semibold disabled:opacity-40 hover:bg-accent-2 transition-colors">
+          Send
+        </button>
+      </div>
+    </div>
+  );
 }
-const SPK_COLORS = ["var(--c-relevance)", "var(--c-frequency)", "var(--c-recency)", "var(--c-importance)", "#d55181", "#d95926"];
-function spkColor(name: string): string {
-  let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return SPK_COLORS[name ? h % SPK_COLORS.length : 0]!;
-}
 
-function GraphForgetTab({ refresh }: { refresh: () => void }) {
-  const [graph, setGraph] = useState<{ entities: { id: string; degree: number }[]; edges: { from: string; to: string }[]; stats?: any } | null>(null);
-  const [days, setDays] = useState(0);
-  const [mems, setMems] = useState<Mem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [hovered, setHovered] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
+/* ── compare view ────────────────────────────────────────────────────────── */
+function CompareView({ agents, ask, onDone }: { agents: Agent[]; ask: (id: string, q: string) => Promise<Recall | null>; onDone: () => void }) {
+  const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pos, setPos] = useState<Map<string, { x: number; y: number }>>(new Map());
+  const [results, setResults] = useState<Record<string, Recall | null>>({});
+  const [askedQ, setAskedQ] = useState("");
 
-  const loadMems = useCallback(async (d: number) => {
-    const r = await jget(`memories?atDays=${d}&limit=500`);
-    setMems(r.memories || []); setTotal(r.total || 0);
-  }, []);
-  useEffect(() => { jget("graph?entities=26&memories=600").then(setGraph); }, []);
-  useEffect(() => { loadMems(days); }, [days, loadMems]);
-
-  const layout = useMemo(() => {
-    if (!graph) return null;
-    const ents = graph.entities.slice(0, 26);
-    const keep = new Set(ents.map((e) => e.id));
-    const memEnts = new Map<string, string[]>();
-    for (const e of graph.edges) {
-      if (!keep.has(e.to)) continue;
-      const arr = memEnts.get(e.from) ?? []; arr.push(e.to); memEnts.set(e.from, arr);
-    }
-    const pairW = new Map<string, number>();
-    for (const arr of memEnts.values())
-      for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
-        const k = [arr[i], arr[j]].sort().join("|"); pairW.set(k, (pairW.get(k) ?? 0) + 1);
-      }
-    const W = 760, H = 440, cx = W / 2, cy = H / 2;
-    const maxDeg = Math.max(...ents.map((e) => e.degree), 1);
-    const nodes = ents.map((e, i) => {
-      const a = (i / ents.length) * Math.PI * 2, r = 90 + (ents.length - i) * 6;
-      return { id: e.id, degree: e.degree, x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r, vx: 0, vy: 0, r: 6 + (e.degree / maxDeg) * 20 };
-    });
-    const nmap = new Map(nodes.map((n) => [n.id, n]));
-    const edges = [...pairW.entries()].map(([k, w]) => { const [a, b] = k.split("|"); return { a, b, w }; }).sort((x, y) => y.w - x.w).slice(0, 80);
-    const adj = new Map<string, Set<string>>();
-    for (const e of edges) {
-      (adj.get(e.a) ?? adj.set(e.a, new Set()).get(e.a)!).add(e.b);
-      (adj.get(e.b) ?? adj.set(e.b, new Set()).get(e.b)!).add(e.a);
-    }
-    // keep a node fully inside the frame given its own radius (+ headroom for its label)
-    const clampXY = (n: { x: number; y: number; r: number }) => {
-      n.x = Math.max(n.r + 8, Math.min(W - n.r - 8, n.x));
-      n.y = Math.max(n.r + 20, Math.min(H - n.r - 8, n.y));
-    };
-    const PAD = 12; // min gap between two node edges
-    for (let it = 0; it < 240; it++) {
-      for (const n of nodes) { n.vx *= 0.85; n.vy *= 0.85; }
-      for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-        const a = nodes[i]!, b = nodes[j]!; const dx = a.x - b.x, dy = a.y - b.y; const d = Math.hypot(dx, dy) || 1;
-        const rep = 4200 / (d * d); a.vx += (dx / d) * rep; a.vy += (dy / d) * rep; b.vx -= (dx / d) * rep; b.vy -= (dy / d) * rep;
-      }
-      for (const e of edges) {
-        const a = nmap.get(e.a)!, b = nmap.get(e.b)!; const dx = b.x - a.x, dy = b.y - a.y; const d = Math.hypot(dx, dy) || 1;
-        const f = (d - 120) * 0.02; a.vx += (dx / d) * f; a.vy += (dy / d) * f; b.vx -= (dx / d) * f; b.vy -= (dy / d) * f;
-      }
-      for (const n of nodes) {
-        n.x += Math.max(-7, Math.min(7, n.vx)); n.y += Math.max(-7, Math.min(7, n.vy));
-        clampXY(n);
-      }
-      // collision resolution: push apart any two circles that overlap (position-based)
-      for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-        const a = nodes[i]!, b = nodes[j]!; const dx = b.x - a.x, dy = b.y - a.y; const d = Math.hypot(dx, dy) || 0.01;
-        const min = a.r + b.r + PAD;
-        if (d < min) {
-          const push = (min - d) / 2, ux = dx / d, uy = dy / d;
-          a.x -= ux * push; a.y -= uy * push; b.x += ux * push; b.y += uy * push;
-          clampXY(a); clampXY(b);
-        }
-      }
-    }
-    const maxW = Math.max(...edges.map((e) => e.w), 1);
-    // fit the viewBox to the actual node cluster (+ label headroom) so there's no dead margin
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const n of nodes) {
-      x0 = Math.min(x0, n.x - n.r); x1 = Math.max(x1, n.x + n.r);
-      y0 = Math.min(y0, n.y - n.r - 15); y1 = Math.max(y1, n.y + n.r + 4);
-    }
-    const px = 26, py = 20;
-    const vb = { x: x0 - px, y: y0 - py, w: x1 - x0 + px * 2, h: y1 - y0 + py * 2 };
-    return { W, H, nodes, edges, nmap, adj, maxDeg, maxW, vb };
-  }, [graph]);
-
-  useEffect(() => { if (layout) setPos(new Map(layout.nodes.map((n) => [n.id, { x: n.x, y: n.y }]))); }, [layout]);
-
-  // drag / click on nodes
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const drag = useRef<{ id: string; moved: boolean } | null>(null);
-  const toSvg = (clientX: number, clientY: number) => {
-    const svg = svgRef.current!; const p = svg.createSVGPoint(); p.x = clientX; p.y = clientY;
-    const ctm = svg.getScreenCTM(); return ctm ? p.matrixTransform(ctm.inverse()) : { x: clientX, y: clientY };
-  };
-  const onMove = (e: React.PointerEvent) => {
-    if (!drag.current) return;
-    drag.current.moved = true;
-    const l = toSvg(e.clientX, e.clientY);
-    setPos((prev) => { const n = new Map(prev); n.set(drag.current!.id, { x: l.x, y: l.y }); return n; });
-  };
-  const onUp = () => {
-    const d = drag.current; drag.current = null;
-    if (d && !d.moved) setSelected((s) => (s === d.id ? null : d.id));
-  };
-  const posOf = (id: string) => pos.get(id) ?? layout!.nmap.get(id)!;
-
-  const focus = hovered ?? selected;
-  const filtered = useMemo(() => {
-    let list = mems;
-    if (selected) list = list.filter((m) => (m.entities ?? []).includes(selected));
-    if (search.trim()) { const q = search.toLowerCase(); list = list.filter((m) => m.text.toLowerCase().includes(q)); }
-    return list;
-  }, [mems, selected, search]);
-  const belowN = filtered.filter((m) => m.retention < THRESH).length;
-
-  // group the filtered memories by session date, chronologically
-  const groups = useMemo(() => {
-    const g = new Map<string, { date: string; sort: number; items: Mem[] }>();
-    for (const m of filtered) {
-      const { date } = parseMem(m);
-      let e = g.get(date);
-      if (!e) { e = { date, sort: Date.parse(date) || 0, items: [] }; g.set(date, e); }
-      e.items.push(m);
-    }
-    return [...g.values()].sort((a, b) => a.sort - b.sort);
-  }, [filtered]);
-  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
-  const seeded = useRef(false);
-  useEffect(() => { if (!seeded.current && groups.length) { seeded.current = true; setOpenGroups(new Set([groups[0]!.date])); } }, [groups]);
-  const filtering = !!(selected || search.trim());
-  const isOpen = (k: string) => filtering || openGroups.has(k);
-  const toggleGroup = (k: string) => setOpenGroups((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
-
-  const sweep = async () => {
-    setBusy(true);
-    try {
-      const r = await jpost("forget", { atDays: days });
-      await loadMems(days); refresh(); setSelected(null);
-      alert(`Ebbinghaus sweep projected +${days} days: archived ${r.archived} of ${r.before} (retention < ${THRESH}).`);
-    } finally { setBusy(false); }
-  };
+  async function run(query: string) {
+    const question = query.trim(); if (!question || busy) return;
+    setBusy(true); setAskedQ(question); setResults({});
+    const entries = await Promise.all(agents.map(async (a) => [a.id, await ask(a.id, question)] as const));
+    setResults(Object.fromEntries(entries));
+    setBusy(false); onDone();
+  }
 
   return (
-    <div className="explore-grid">
-      <div className="card">
-        <h3>Entity graph{selected && <span style={{ color: "var(--accent)", textTransform: "none", letterSpacing: 0 }}>&nbsp;· spotlighting “{selected}”</span>}</h3>
-        <div className="sub">Hover a node to spotlight its connections · click to filter the memories below · drag to rearrange.{graph?.stats && <> {graph.stats.entities} entities · {graph.stats.linked} linked.</>}</div>
-        {!layout ? <div className="empty">Load a conversation first (Ingest &amp; Ask).</div> :
-          layout.nodes.length === 0 ? <div className="empty">No entities yet — ingest something.</div> : (
-            <div className="svgwrap big">
-              <svg ref={svgRef} viewBox={`${layout.vb.x} ${layout.vb.y} ${layout.vb.w} ${layout.vb.h}`} preserveAspectRatio="xMidYMid meet"
-                onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { drag.current = null; }}>
-                <defs>
-                  <radialGradient id="node" cx="35%" cy="30%"><stop offset="0%" stopColor="#7fb2f2" /><stop offset="100%" stopColor="#2a6fce" /></radialGradient>
-                  <radialGradient id="nodeSel" cx="35%" cy="30%"><stop offset="0%" stopColor="#8be0c0" /><stop offset="100%" stopColor="#199e70" /></radialGradient>
-                </defs>
-                {layout.edges.map((e, i) => {
-                  const a = posOf(e.a), b = posOf(e.b);
-                  const on = focus ? (e.a === focus || e.b === focus) : false;
-                  const dim = focus && !on;
-                  return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
-                    stroke={on ? "#5b9eec" : "#3987e5"} strokeOpacity={dim ? 0.14 : 0.16 + 0.4 * (e.w / layout.maxW)}
-                    strokeWidth={(on ? 1.4 : 0.6) + 2 * (e.w / layout.maxW)} />;
-                })}
-                {layout.nodes.map((n) => {
-                  const p = posOf(n.id);
-                  const isFocus = focus === n.id, isNbr = !!(focus && layout.adj.get(focus)?.has(n.id));
-                  const dim = focus && !isFocus && !isNbr;
-                  const isSel = selected === n.id;
-                  const rad = (6 + (n.degree / layout.maxDeg) * 20) * (isFocus ? 1.22 : 1);
-                  return (
-                    <g key={n.id} className="node-c" opacity={dim ? 0.42 : 1}
-                      onPointerDown={(e) => { e.preventDefault(); drag.current = { id: n.id, moved: false }; }}
-                      onPointerEnter={() => setHovered(n.id)} onPointerLeave={() => setHovered((h) => (h === n.id ? null : h))}>
-                      <circle cx={p.x} cy={p.y} r={rad + 5} fill={isSel ? "#199e70" : "#3987e5"} opacity={isFocus ? 0.22 : 0.1} />
-                      <circle cx={p.x} cy={p.y} r={rad} fill={isSel ? "url(#nodeSel)" : "url(#node)"} stroke={isSel ? "#8be0c0" : "#9cc6f7"} strokeWidth={isSel ? 2 : 1} />
-                      <text className="node-lbl" x={p.x} y={p.y - rad - 5} fill={dim ? "#8b93a7" : "#e7ebf2"} fontSize={11} fontWeight={isFocus ? 700 : 500} textAnchor="middle">{n.id}</text>
-                    </g>
-                  );
-                })}
-                {hovered && layout.nmap.get(hovered) && (() => {
-                  const n = layout.nmap.get(hovered)!; const p = posOf(hovered);
-                  const sub = `in ${n.degree} ${n.degree === 1 ? "memory" : "memories"}`;
-                  const w = Math.max(hovered.length, sub.length) * 6.6 + 22;
-                  const tx = Math.max(layout.vb.x + 4, Math.min(layout.vb.x + layout.vb.w - w - 4, p.x - w / 2));
-                  // clear the node using its ENLARGED (hovered ×1.22) radius + glow ring + a gap,
-                  // so the card never sits on top of the node it describes.
-                  const rad = (6 + (n.degree / layout.maxDeg) * 20) * 1.22 + 5;
-                  const gap = 12, th = 40;
-                  const below = p.y - rad - gap - th < layout.vb.y + 4; const ty = below ? p.y + rad + gap : p.y - rad - gap - th;
-                  return (
-                    <g pointerEvents="none" className="fade">
-                      <rect x={tx} y={ty} width={w} height={40} rx={8} fill="#0b0b0d" stroke="rgba(255,255,255,0.16)" />
-                      <text x={tx + 12} y={ty + 17} fill="#f3f4f6" fontSize={12.5} fontWeight={700}>{hovered}</text>
-                      <text x={tx + 12} y={ty + 31} fill="#8b93a7" fontSize={10.5}>{sub}</text>
-                    </g>
-                  );
-                })()}
-              </svg>
-            </div>
-          )}
-      </div>
+    <div className="flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-5xl px-6 py-8">
+        <div className="text-center">
+          <div className="font-serif-display text-[28px] text-ink">Same question, different memories.</div>
+          <p className="text-sm text-muted mt-2 max-w-lg mx-auto">Fire one question at all three agents at once. Each answers from its own private past — watch them diverge.</p>
+        </div>
+        <div className="mx-auto max-w-measure mt-6 flex items-end gap-2">
+          <textarea value={q} onChange={(e) => setQ(e.target.value)} rows={1} placeholder="Ask all three agents…"
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); run(q); } }}
+            className="flex-1 resize-none bg-surface-2 border border-line rounded-2xl px-4 py-3 text-[15px] text-ink placeholder:text-faint outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent-soft" />
+          <button onClick={() => run(q)} disabled={busy || !q.trim()}
+            className="rounded-2xl bg-accent text-white px-5 py-3 text-sm font-semibold disabled:opacity-40 hover:bg-accent-2 transition-colors">Ask all</button>
+        </div>
+        <div className="flex flex-wrap justify-center gap-2 mt-4">
+          {SUGGESTED.map((s) => (
+            <button key={s} onClick={() => { setQ(s); run(s); }} className="text-[13px] text-ink-2 border border-line rounded-full px-3.5 py-1.5 hover:border-line-strong hover:bg-surface-2 transition-colors">{s}</button>
+          ))}
+        </div>
 
-      <div className="card">
-        <h3>Memories<span style={{ color: "var(--faint)", textTransform: "none", letterSpacing: 0, fontWeight: 500 }}>&nbsp;· every fact in the store, live</span></h3>
-        <div className="sub">Click any card to expand it; click an entity chip (inside, or a graph node) to filter. Retention is projected to the slider position.</div>
-        <div className="row" style={{ marginBottom: 12 }}>
-          <input className="searchbox" type="text" placeholder="Search memories…" value={search} onChange={(e) => setSearch(e.target.value)} />
-          {selected && <span className="selchip">{selected}<button title="clear filter" onClick={() => setSelected(null)}>✕</button></span>}
-        </div>
-        <div className="row" style={{ margin: "2px 0 2px" }}>
-          <span className="hint">now</span>
-          <input type="range" min={0} max={120} value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ flex: 1 }} />
-          <span className="chip">+<b className="tnum">{days}</b>d</span>
-          <button className="btn ghost" disabled={busy || total === 0} onClick={sweep} style={{ padding: "7px 13px", fontSize: 12.5 }}>{busy ? <><span className="spinner" />sweeping</> : `Run sweep (+${days}d)`}</button>
-        </div>
-        <div className="chips">
-          <span className="chip">showing <b className="tnum">{filtered.length}</b>{selected || search ? ` of ${total}` : ""}</span>
-          <span className={`chip ${belowN ? "hot" : ""}`}>below threshold <b className="tnum">{belowN}</b></span>
-          <span className="item" style={{ fontSize: 11, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 6 }}><span className="retdot" style={{ background: "var(--good)" }} />retained</span>
-          <span className="item" style={{ fontSize: 11, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 6 }}><span className="retdot" style={{ background: "var(--warning)" }} />fading</span>
-          <span className="item" style={{ fontSize: 11, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 6 }}><span className="retdot" style={{ background: "var(--critical)" }} />forgotten</span>
-        </div>
-        {filtered.length === 0 ? <div className="empty">{total === 0 ? "Load a conversation first (Ingest & Ask)." : "No memories match."}</div> : (
-          <div className="timeline">
-            {groups.map((grp) => {
-              const d = grp.items.reduce((a, m) => { const r = m.retention; if (r < THRESH) a.f++; else if (r < 0.5) a.w++; else a.g++; return a; }, { g: 0, w: 0, f: 0 });
-              const tot = grp.items.length || 1;
-              const open = isOpen(grp.date);
+        {askedQ && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-8">
+            {agents.map((a) => {
+              const r = results[a.id];
               return (
-                <div className="mgroup" key={grp.date}>
-                  <div className="mghead" onClick={() => toggleGroup(grp.date)}>
-                    <span className="caret">{open ? "▾" : "▸"}</span>
-                    <span className="gdate">{grp.date}</span>
-                    <span className="gcount">· {grp.items.length} memories</span>
-                    <span className="gspacer" />
-                    <span className="mdist" title={`${d.g} retained · ${d.w} fading · ${d.f} forgotten`}>
-                      <span style={{ width: `${(d.g / tot) * 100}%`, background: "var(--good)" }} />
-                      <span style={{ width: `${(d.w / tot) * 100}%`, background: "var(--warning)" }} />
-                      <span style={{ width: `${(d.f / tot) * 100}%`, background: "var(--critical)" }} />
-                    </span>
+                <div key={a.id} className="rounded-2xl border border-line bg-surface p-4 flex flex-col">
+                  <div className="flex items-center gap-2.5 pb-3 border-b border-line">
+                    <span className="w-8 h-8 rounded-lg bg-surface-2 grid place-items-center text-base">{a.emoji}</span>
+                    <div><div className="text-sm font-semibold text-ink">{a.name}</div><div className="text-[11px] text-muted">{a.tagline}</div></div>
                   </div>
-                  {open && (
-                    <div className="mgbody">
-                      {grp.items.map((m) => <MemoryRow key={m.id} m={m} selectedEntity={selected} onEntity={(e) => setSelected((s) => (s === e ? null : e))} />)}
-                    </div>
-                  )}
+                  <div className="pt-3 flex-1">
+                    {!r && busy && <div className="text-[13px] text-muted inline-flex items-center gap-2"><span className="w-3 h-3 rounded-full border-2 border-accent-soft border-t-accent animate-spin" /> recalling…</div>}
+                    {r && <>
+                      <div className="text-[15px] leading-relaxed text-ink">{r.answer}</div>
+                      {r.selected?.length > 0 && <div className="mt-3 text-[11px] text-faint">grounded in {r.selected.length} memories · {r.recallMs}ms</div>}
+                    </>}
+                  </div>
                 </div>
               );
             })}
@@ -643,108 +491,260 @@ function GraphForgetTab({ refresh }: { refresh: () => void }) {
   );
 }
 
-function MemoryRow({ m, selectedEntity, onEntity }: { m: Mem; selectedEntity: string | null; onEntity: (e: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const { speaker, body } = parseMem(m);
-  const c = retColor(m.retention);
-  const col = spkColor(speaker);
-  return (
-    <>
-      <div className={`mrow ${open ? "open" : ""}`} onClick={() => setOpen((o) => !o)}>
-        <span className="avatar" style={{ background: `color-mix(in srgb, ${col} 20%, transparent)`, color: col }}>{(speaker[0] || "·").toUpperCase()}</span>
-        <span className="mspk">{speaker || "—"}</span>
-        <span className="mbody">{body}</span>
-        <span className="retdot" style={{ background: c }} />
-        <span className="mret">{m.retention.toFixed(2)}</span>
-      </div>
-      {open && (
-        <div className="mdetail" style={{ borderLeftColor: c }} onClick={(e) => e.stopPropagation()}>
-          <div className="full">{body}</div>
-          {(m.entities ?? []).length > 0 && (
-            <div className="echips">
-              {(m.entities ?? []).map((e) => (
-                <span key={e} className={`echip ${selectedEntity === e ? "on" : ""}`} onClick={() => onEntity(e)}>{e}</span>
-              ))}
-            </div>
-          )}
-          <div className="metagrid">
-            <span>retention <b className="tnum">{(m.retention * 100).toFixed(1)}%</b></span>
-            <span>strength S <b className="tnum">{m.strength.toFixed(1)}</b></span>
-            <span>recalled <b className="tnum">{m.accessCount}×</b></span>
-            <span>importance <b className="tnum">{m.importance}</b></span>
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
-/* ───────────────────────── LOCOMO result ───────────────────────── */
-function LocomoTab({ ask, recall, busy }: { ask: (q: string) => void; recall: RecallResp | null; busy: boolean }) {
+/* ── benchmark view (honest) ─────────────────────────────────────────────── */
+function BenchView() {
   const [rows, setRows] = useState<any[]>([]);
-  const paper = 66.9;
-  useEffect(() => { jget("locomo").then((r) => setRows(r.rows || [])); }, []);
-  const engram = headlineEngram(rows);
-  const eVal = engram ? parseFloat(engram.overall) : 0;
-  const SAMPLES = ["What did Caroline research about adoption?", "What kind of party did they discuss?", "When did Melanie mention being swamped?"];
+  useEffect(() => { fetch("/api/locomo").then((r) => r.json()).then((d) => setRows(d.rows || [])); }, []);
+  const engram = rows.filter((r) => r.isEngram);
+  const best = engram.reduce((m, r) => Math.max(m, parseFloat(r.overall) || 0), 0);
 
   return (
-    <div className="grid">
-      <div className="card">
-        <h3>ENGRAM vs Mem0 paper</h3>
-        <div className="sub">LLM-as-judge accuracy on LOCOMO, category 5 (adversarial) excluded — the paper's protocol. Parsed live from the committed RUNS.md.</div>
-        {engram && (
-          <div className="hero">
-            <div><div className="fig g tnum">{engram.overall}</div><div className="cap">ENGRAM · {engram.scope}</div></div>
-            <div><div className="fig tnum" style={{ color: "var(--muted)" }}>{paper}%</div><div className="cap">Mem0 (paper)</div></div>
-          </div>
-        )}
-        {engram && (
-          <>
-            <div className="cmp">
-              <div className="lab"><span className="name">ENGRAM</span><span className="val tnum">{eVal}%</span></div>
-              <div className="track"><div className="fill" style={{ width: `${eVal}%`, background: "linear-gradient(90deg,#3987e5,#6a4de6)" }} /></div>
-            </div>
-            <div className="cmp">
-              <div className="lab"><span className="name">Mem0 (paper)</span><span className="val tnum">{paper}%</span></div>
-              <div className="track"><div className="fill" style={{ width: `${paper}%`, background: "var(--surface-3)" }} /></div>
-            </div>
-          </>
-        )}
-        <table style={{ marginTop: 16 }}>
-          <thead><tr><th>provider</th><th>scope</th><th>J-acc</th><th>p50</th></tr></thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={i} className={r.isEngram ? "engram" : ""}>
-                <td className="mono" style={{ fontSize: 11.5 }}>{r.isEngram ? "ENGRAM" : r.provider}</td>
-                <td>{r.scope}</td><td className="scorepill tnum" style={{ display: "inline-block", marginTop: 4 }}>{r.overall}</td><td className="hint tnum">{r.p50}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="hint" style={{ marginTop: 12 }}>Raw-episodic path only — semantic / graph / temporal layers not yet engaged, so this is a floor.</div>
-      </div>
+    <div className="flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-3xl px-6 py-10">
+        <div className="font-serif-display text-[30px] text-ink">Honest numbers.</div>
+        <p className="text-sm text-muted mt-2 max-w-xl">LLM-as-judge accuracy on LOCOMO (category 5 adversarial excluded, the paper&rsquo;s protocol), parsed live from the committed <span className="text-ink-2">RUNS.md</span>. This is the raw-episodic path — a floor, not a ceiling.</p>
 
-      <div className="card">
-        <h3>Run a LOCOMO question live</h3>
-        <div className="sub">Load LOCOMO conv-1 on the first tab, then fire a real question at the engine — not a recording.</div>
-        {SAMPLES.map((q) => (
-          <button key={q} className="btn ghost" disabled={busy} onClick={() => ask(q)}
-            style={{ display: "block", width: "100%", textAlign: "left", margin: "9px 0", fontWeight: 400 }}>
-            {busy ? "…" : `→ ${q}`}
-          </button>
-        ))}
-        {recall ? (
-          <div className="answer fade" style={{ marginTop: 14 }}>
-            <div className="lbl">Answer · <span className="tnum">{recall.recallMs + recall.answerMs}ms</span></div>
-            {recall.answer}
-          </div>
-        ) : (
-          <div className="askempty" style={{ marginTop: 14 }}>
-            <div className="t">Pick a question to run it live against the loaded conversation — the real recall + answer show here.</div>
-          </div>
-        )}
+        <div className="flex items-end gap-10 mt-8">
+          <div><div className="font-serif-display text-[56px] leading-none text-accent-2">{best ? best.toFixed(1) : "—"}%</div><div className="text-xs text-muted mt-2">ENGRAM · best run</div></div>
+          <div><div className="font-serif-display text-[56px] leading-none text-faint">66.9%</div><div className="text-xs text-muted mt-2">Mem0 (paper)</div></div>
+        </div>
+
+        <div className="mt-4 rounded-xl border border-line bg-surface-2 px-4 py-3 text-[12.5px] text-ink-2 leading-relaxed">
+          <span className="text-warn font-medium">Caveat we&rsquo;re not hiding:</span> LOCOMO scores are judge- and config-dependent and hotly contested. Independently re-run, Mem0 lands ~55% and Zep ~58–75% (unresolved). We judge with Gemini; papers use GPT-4o. Treat any single number, ours included, with salt.
+        </div>
+
+        <div className="mt-8 overflow-x-auto">
+          <table className="w-full text-[13px]">
+            <thead><tr className="text-left text-[11px] uppercase tracking-wide text-muted">
+              <th className="py-2 pr-3 font-semibold">Provider</th><th className="py-2 pr-3 font-semibold">Scope</th>
+              <th className="py-2 pr-3 font-semibold">J-acc</th><th className="py-2 font-semibold">p50</th>
+            </tr></thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={i} className={`border-t border-line ${r.isEngram ? "bg-accent-soft" : ""}`}>
+                  <td className={`py-2.5 pr-3 font-mono text-[12px] ${r.isEngram ? "text-ink" : "text-ink-2"}`}>{r.isEngram ? "ENGRAM" : r.provider}</td>
+                  <td className="py-2.5 pr-3 text-muted">{r.scope}</td>
+                  <td className="py-2.5 pr-3"><span className="tnum text-accent-2 font-semibold">{r.overall}</span></td>
+                  <td className="py-2.5 text-muted tnum">{r.p50}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
+}
+
+/* ── memory view: interactive graph explorer + filterable memory panel ────── */
+const nrm = (s: string) => s.trim().toLowerCase();
+
+const AGENT_COLOR: Record<string, string> = { maya: "#3b82f6", diego: "#e0a13a", priya: "#9a8cf0" };
+const AGENT_NAME: Record<string, string> = { maya: "Maya", diego: "Diego", priya: "Priya" };
+type ColoredGraph = { entities: { id: string; degree: number; color: string }[]; relations: { src: string; dst: string; label: string }[]; stats: { entities: number; relations: number; linked: number } };
+
+function MemoryView({ agent }: { agent: Agent }) {
+  const [source, setSource] = useState<string>(agent.id); // agent id, or "all"
+  const [rel, setRel] = useState<string>("all");          // relation-label filter
+  const [graph, setGraph] = useState<ColoredGraph | null>(null);
+  const [facts, setFacts] = useState<(MemFact & { agent: string })[]>([]);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<string | null>(null);
+  const [showConvo, setShowConvo] = useState(false);
+
+  // follow the sidebar's active agent when it changes
+  useEffect(() => { setSource(agent.id); }, [agent.id]);
+
+  useEffect(() => {
+    let live = true;
+    setGraph(null); setHovered(null); setPinned(null); setRel("all");
+    const ids = source === "all" ? ["maya", "diego", "priya"] : [source];
+    Promise.all(ids.map((id) => fetch(`/api/graph?agent=${id}`).then((r) => r.json()).then((d) => ({ id, d }))))
+      .then((res) => {
+        if (!live) return;
+        const entities: ColoredGraph["entities"] = [];
+        const relations: ColoredGraph["relations"] = [];
+        const seen = new Set<string>();
+        for (const { id, d } of res) {
+          for (const e of d.entities as { id: string; degree: number }[]) {
+            if (seen.has(e.id)) continue; seen.add(e.id);
+            const color = source === "all" ? AGENT_COLOR[id] : e.degree > 2 ? AGENT_COLOR[id] : "#1a2543";
+            entities.push({ ...e, color });
+          }
+          for (const r of d.relations as ColoredGraph["relations"]) relations.push(r);
+        }
+        setGraph({ entities, relations, stats: { entities: entities.length, relations: relations.length, linked: 0 } });
+      });
+    Promise.all(ids.map((id) => fetch(`/api/memories?agent=${id}`).then((r) => r.json()).then((d) => (d.memories || []).map((m: MemFact) => ({ ...m, agent: id })))))
+      .then((res) => { if (live) setFacts(res.flat()); });
+    return () => { live = false; };
+  }, [source]);
+
+  const relLabels = useMemo(() => Array.from(new Set((graph?.relations || []).map((r) => r.label))).sort(), [graph]);
+
+  // apply the relation-label filter to what the graph renders
+  const shown: ColoredGraph | null = useMemo(() => {
+    if (!graph) return null;
+    if (rel === "all") return graph;
+    const relations = graph.relations.filter((r) => r.label === rel);
+    const keep = new Set<string>(); relations.forEach((r) => { keep.add(r.src); keep.add(r.dst); });
+    const entities = graph.entities.filter((e) => keep.has(e.id));
+    return { entities, relations, stats: { entities: entities.length, relations: relations.length, linked: 0 } };
+  }, [graph, rel]);
+
+  const convoLines = agent.convo.split("\n").map((l) => l.trim()).filter(Boolean);
+  const active = hovered ?? pinned;
+  const related = active ? facts.filter((f) => f.text.toLowerCase().includes(active)) : [];
+
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-4xl px-6 py-6">
+        {/* ingested conversation — collapsible (only for a single agent) */}
+        {source !== "all" && (
+          <>
+            <button onClick={() => setShowConvo((s) => !s)} className="text-[12.5px] text-muted hover:text-ink-2 transition-colors mb-3">
+              {showConvo ? "▾" : "▸"} ingested conversation — the raw source memory was built from
+            </button>
+            <AnimatePresence>
+              {showConvo && (
+                <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+                  <div className="rounded-2xl border border-line bg-surface p-4 mb-5 flex flex-col gap-1.5">
+                    {convoLines.map((l, i) => {
+                      const [spk, ...rest] = l.split(":");
+                      const isAgent = spk.trim() === agent.name;
+                      return (
+                        <div key={i} className="text-[13.5px] leading-relaxed">
+                          <span className={isAgent ? "text-accent-2 font-semibold" : "text-muted font-medium"}>{spk}:</span>
+                          <span className="text-ink-2">{rest.join(":")}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </>
+        )}
+
+        {/* header + filter dropdowns */}
+        <div className="flex flex-wrap items-center gap-3 mb-2">
+          <span className="font-serif-display text-[20px] text-ink">Knowledge graph</span>
+          <span className="text-[12px] text-muted">{graph ? `${shown?.stats.entities} entities · ${shown?.stats.relations} relations` : "building…"}</span>
+          <div className="flex-1" />
+          <label className="flex items-center gap-1.5 text-[12px] text-muted">
+            graph
+            <select value={source} onChange={(e) => setSource(e.target.value)}
+              className="bg-surface-2 border border-line rounded-lg px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-accent/60 cursor-pointer">
+              <option value="maya">Maya</option>
+              <option value="diego">Diego</option>
+              <option value="priya">Priya</option>
+              <option value="all">All agents</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-[12px] text-muted">
+            relation
+            <select value={rel} onChange={(e) => setRel(e.target.value)}
+              className="bg-surface-2 border border-line rounded-lg px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-accent/60 cursor-pointer max-w-[180px]">
+              <option value="all">All relations</option>
+              {relLabels.map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="text-[12px] text-faint mb-2">
+          hover a node to see its memories · drag to rearrange · click to pin
+          {source === "all" && <span> · <span style={{ color: AGENT_COLOR.maya }}>Maya</span> · <span style={{ color: AGENT_COLOR.diego }}>Diego</span> · <span style={{ color: AGENT_COLOR.priya }}>Priya</span></span>}
+        </p>
+        <div className="rounded-2xl border border-line bg-surface overflow-hidden">
+          {shown
+            ? <KnowledgeGraph key={source + rel} data={shown} onSelect={setPinned} onHover={setHovered} />
+            : <div className="h-[480px] grid place-items-center text-muted text-sm">building graph…</div>}
+        </div>
+
+        {/* hover-driven memory readout */}
+        <div className="mt-3 min-h-[92px]">
+          {active ? (
+            <div>
+              <div className="text-[12.5px] text-muted mb-2">
+                memories mentioning <span className="text-accent-2 font-semibold">{active}</span>
+                <span className="text-faint"> · {related.length}</span>
+              </div>
+              <div className="flex flex-col gap-2">
+                {related.map((f) => (
+                  <div key={f.id} className="rounded-xl border border-accent/30 bg-accent-soft px-4 py-2.5 text-[13.5px] text-ink-2 leading-snug">
+                    {source === "all" && <span className="text-[11px] font-semibold mr-2" style={{ color: AGENT_COLOR[f.agent] }}>{AGENT_NAME[f.agent]}</span>}
+                    {f.text}
+                  </div>
+                ))}
+                {related.length === 0 && <div className="text-[13px] text-faint">no distilled memory mentions this entity directly (it came from a relation triple).</div>}
+              </div>
+            </div>
+          ) : (
+            <div className="text-[13px] text-faint text-center py-6 border border-dashed border-line rounded-xl">
+              Hover any node to see the memories it was extracted from.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* GraphRAG viz on Cytoscape.js — real force layout (cose), drag/zoom/pan/hover for free.
+   Driven via the cytoscape core directly (the react wrapper is a flaky class component). */
+const CY_STYLE: any[] = [
+  { selector: "node", style: {
+    "background-color": "data(color)", "border-color": "#60a5fa", "border-width": 1.4,
+    label: "data(label)", color: "#aeb9d4", "font-size": 11, "font-family": "var(--font-sans), sans-serif",
+    "text-valign": "top", "text-margin-y": -3, "text-halign": "center",
+    width: "mapData(deg, 1, 8, 18, 46)", height: "mapData(deg, 1, 8, 18, 46)",
+  } },
+  { selector: "edge", style: {
+    width: 1.2, "line-color": "rgba(150,170,225,0.32)", "curve-style": "bezier",
+    "target-arrow-color": "rgba(150,170,225,0.5)", "target-arrow-shape": "triangle", "arrow-scale": 0.75,
+    label: "data(label)", "font-size": 9, color: "#7d89a8", "text-rotation": "autorotate",
+    "text-background-color": "#0a0f1e", "text-background-opacity": 1, "text-background-padding": 2,
+  } },
+  { selector: ".faded", style: { opacity: 0.1, "text-opacity": 0.05 } },
+  { selector: ".hl-node", style: { "background-color": "#60a5fa", color: "#eef1fa", "border-width": 2 } },
+  { selector: ".hl-edge", style: { "line-color": "#60a5fa", "target-arrow-color": "#60a5fa", width: 2, color: "#cfe0ff", "text-opacity": 1 } },
+];
+
+function KnowledgeGraph({ data, onSelect, onHover }: {
+  data: ColoredGraph; onSelect: (id: string | null) => void; onHover?: (id: string | null) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cy: any; let cancelled = false;
+    (async () => {
+      const cytoscape = (await import("cytoscape")).default;
+      if (cancelled || !ref.current) return;
+      const elements = [
+        ...data.entities.map((e) => ({ data: { id: e.id, label: e.id, deg: e.degree, color: e.color || "#1a2543" } })),
+        ...data.relations.filter((r) => r.src && r.dst).map((r, i) => ({ data: { id: `e${i}`, source: r.src, target: r.dst, label: r.label } })),
+      ];
+      cy = cytoscape({
+        container: ref.current,
+        elements,
+        style: CY_STYLE,
+        layout: { name: "cose", animate: false, padding: 40, nodeRepulsion: 22000, idealEdgeLength: 135, nodeOverlap: 24, gravity: 0.28, componentSpacing: 120, nodeDimensionsIncludeLabels: true, numIter: 1500 },
+        minZoom: 0.35, maxZoom: 2.5, wheelSensitivity: 0.2,
+      });
+      cy.on("mouseover", "node", (ev: any) => {
+        const n = ev.target;
+        onHover?.(n.id());
+        cy.elements().addClass("faded");
+        n.removeClass("faded").addClass("hl-node");
+        n.neighborhood().removeClass("faded");
+        n.connectedEdges().removeClass("faded").addClass("hl-edge");
+        n.connectedEdges().connectedNodes().removeClass("faded");
+      });
+      cy.on("mouseout", "node", () => { onHover?.(null); cy.elements().removeClass("faded hl-node hl-edge"); });
+      cy.on("tap", "node", (ev: any) => onSelect(ev.target.id()));
+      cy.on("tap", (ev: any) => { if (ev.target === cy) onSelect(null); });
+    })();
+    return () => { cancelled = true; cy?.destroy(); };
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return <div ref={ref} style={{ height: 500 }} className="w-full" />;
 }

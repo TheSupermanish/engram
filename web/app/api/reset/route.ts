@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { engine, resetAgent } from "../../../lib/engine";
+import { resetAll, agentSummaries } from "../../../lib/engine";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// POST /api/reset — wipe every agent back to empty.
 export async function POST() {
-  resetAgent();
-  return NextResponse.json({ ok: true, stats: engine().agent.stats() });
+  resetAll();
+  return NextResponse.json({ ok: true, agents: agentSummaries() });
 }

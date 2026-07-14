@@ -44,14 +44,19 @@ async function main() {
   const N = Math.min(Number(process.env.LOCOMO_LIMIT ?? data.length), data.length);
   const qaLimit = process.env.LOCOMO_QA_LIMIT ? Number(process.env.LOCOMO_QA_LIMIT) : Infinity;
   const cacheDir = join(process.cwd(), ".data", "engramcache"); mkdirSync(cacheDir, { recursive: true });
-  const tag = "engram_" + name.replace(/[^\w.-]/g, "_");
-  console.log(`\n=== ENGRAM on LOCOMO (provider: ${name}) ===\nsamples: ${N}/${data.length}, cat 5 excluded\n`);
+  const tag = "engram_" + name.replace(/[^\w.-]/g, "_"); // cache tag — index is retrieval-config-independent
+  // retrieval-config knobs for the ablation (do NOT affect the cached raw index)
+  const CAND = Number(process.env.CANDIDATES ?? 20);
+  const TOKB = Number(process.env.TOKEN_BUDGET ?? 2000);
+  const FORCE_GRAPH = process.env.FORCE_GRAPH === "1";
+  const cfgTag = `${tag}__c${CAND}_t${TOKB}${FORCE_GRAPH ? "_g" : ""}`;
+  console.log(`\n=== ENGRAM on LOCOMO (provider: ${name}) ===\nsamples: ${N}/${data.length}, cat 5 excluded · candidates=${CAND} tokenBudget=${TOKB} forceGraph=${FORCE_GRAPH}\n`);
 
   const rows: { cat: number; correct: boolean; ms: number }[] = [];
   let skipped = 0;
   for (let si = 0; si < N; si++) {
     const s = data[si]!;
-    const agent = new MemoryAgent(provider, { retrieve: { candidates: 20, tokenBudget: 2000 }, reranker });
+    const agent = new MemoryAgent(provider, { retrieve: { candidates: CAND, tokenBudget: TOKB }, reranker });
     const cacheFile = join(cacheDir, `${s.sample_id}__${tag}.json`);
     const t0 = Date.now();
     if (existsSync(cacheFile)) {
@@ -71,7 +76,7 @@ async function main() {
       try {
         // Each external call retried on a transient blip; a QA that still fails is SKIPPED
         // (not counted) rather than aborting the whole 10-conversation run.
-        const rec = await withRetry(() => agent.recall(qa.question));
+        const rec = await withRetry(() => agent.recall(qa.question, { forceGraph: FORCE_GRAPH }));
         const ms = Date.now() - tq;
         const ctx = rec.selected.map((m) => `- ${m.memory.text}`).join("\n") || "(none)";
         const modelAnswer = await withRetry(() => answer(provider, qa.question, ctx));
@@ -103,7 +108,7 @@ async function main() {
   console.log(`Recall latency: p50 ${pct(lat, 50)}ms  p95 ${pct(lat, 95)}ms`);
 
   const runs = join(process.cwd(), "RUNS.md");
-  if (existsSync(runs)) appendFileSync(runs, `| ${new Date().toISOString()} | ${tag} | LOCOMO | ${N} conv / ${rows.length} QA | ${(overall * 100).toFixed(1)}% | ~66.9% | ${pct(lat, 50)}ms |\n`);
+  if (existsSync(runs)) appendFileSync(runs, `| ${new Date().toISOString()} | ${cfgTag} | LOCOMO | ${N} conv / ${rows.length} QA | ${(overall * 100).toFixed(1)}% | ~66.9% | ${pct(lat, 50)}ms |\n`);
   console.log(`\nlogged → RUNS.md`);
 }
 

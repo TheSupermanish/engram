@@ -173,7 +173,7 @@ export class MemoryAgent {
    */
   async recall(
     query: string,
-    opts: { reinforce?: boolean; route?: boolean } = {}
+    opts: { reinforce?: boolean; route?: boolean; forceGraph?: boolean } = {}
   ): Promise<RetrievalResult & { kind: string }> {
     const now = this.clock();
     const decision =
@@ -190,7 +190,7 @@ export class MemoryAgent {
         tokenBudget: decision.tokenBudget,
         candidates: decision.candidates,
         useRerank: decision.useRerank,
-        useGraph: decision.useGraph,
+        useGraph: opts.forceGraph || decision.useGraph,
         weights: this.weights,
       },
       this.reranker,
@@ -236,7 +236,7 @@ export class MemoryAgent {
       id,
       text: this.store.get(id)?.text ?? "(archived)",
     }));
-    return { entities: snap.entities, edges: snap.edges, memories };
+    return { entities: snap.entities, edges: snap.edges, relations: snap.relations, memories };
   }
 
   /** For eval/diagnostics only: all active memories. */

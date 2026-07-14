@@ -223,6 +223,7 @@ export class MemoryGraph {
     entities: { id: string; degree: number }[];
     memories: string[];
     edges: { from: string; to: string }[];
+    relations: { src: string; dst: string; label: string }[];
   } {
     const entities = [...this.entityToMemories.entries()]
       .map(([id, mems]) => ({ id, degree: mems.size }))
@@ -239,6 +240,17 @@ export class MemoryGraph {
         edges.push({ from: mid, to: p });
       }
     }
-    return { entities, memories: [...memSet], edges };
+    // Typed entity→entity relation edges (the GraphRAG knowledge graph), deduped and scoped
+    // to the kept entities so the viz stays legible.
+    const seen = new Set<string>();
+    const relations: { src: string; dst: string; label: string }[] = [];
+    for (const e of this.relEdges) {
+      if (!keepEnt.has(e.src) || !keepEnt.has(e.dst)) continue;
+      const key = `${e.src} ${e.label} ${e.dst}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      relations.push({ src: e.src, dst: e.dst, label: e.label });
+    }
+    return { entities, memories: [...memSet], edges, relations };
   }
 }
