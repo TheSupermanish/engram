@@ -5,6 +5,42 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F15 — Reranker ON closes most of the Mem0 gap: 64.5% on conv-26 (rerank effect, NOT temporal)
+
+**Claim:** activating the cross-encoder reranker (the all-Qwen provider path) lifts conv-26 to
+**64.5%** LLM-judge — within **~2.4 pts of Mem0's cited ~66.9%** — at a fraction of Mem0's ingest
+cost (embed-only, no per-turn extraction). This is a **reranker** effect; the new temporal
+soft-rank layer was **OFF** in this run and gets **zero credit** for the number.
+
+**Evidence (live, `MEMORY_PROVIDER=qwen LOCOMO_LIMIT=1 TEMP_W=0`, conv-26, 152 QA, cached raw index):**
+| config | overall | single | temporal | multi-hop | open-domain | p50 |
+|---|---|---|---|---|---|---|
+| F14 hybrid baseline (NO rerank) c20/t2000 | 59.2% | 75.7% | 62.2% | 31.3% | 30.8% | 192ms |
+| **F15 qwen + rerank (temporal off) c20/t2000/tw0** | **64.5%** (98/152) | 80.0% (56/70) | 64.9% (24/37) | 34.4% (11/32) | **53.8% (7/13)** | 466ms |
+
+- Logged to `RUNS.md` (`2026-07-14 … engram_qwen__c20_t2000_tw0 … 64.5%`).
+- The audit (F-audit, this session) established that **every prior logged ENGRAM run was hybrid =
+  reranker `undefined`** — so rerank had *never actually executed* in a benchmarked run until now.
+  The +5.3 pt overall (and the big **open-domain 30.8%→53.8%**) is therefore the first real
+  measurement of the reranker, not noise and not temporal.
+- Latency cost of rerank is real: p50 192ms → 466ms (still well under a second).
+
+**Read:** the cheap "best AND fastest" lever the design doc bet on (selective cross-encoder rerank)
+is genuinely worth points, especially on open-domain relevance. It does NOT fix multi-hop (34.4%,
+still the floor) — that needs the graph/triples big-bet (roadmap #3).
+
+**Status:** ✅ real single-conversation number, committed. **Caveats:** (1) **not comparable to the
+60.6% full-benchmark headline** — that was hybrid over all 10 conv; this is qwen+rerank over ONE
+conv (conv-26). (2) Underpowered: open-domain N=13, multi-hop N=32, plus ~2.6 pt judge run-to-run
+variance (F14) — treat category deltas as directional. (3) Mem0's ~66.9% is itself contested /
+judge-config-dependent, so "within 2.4 pts" is a soft comparison, not a podium claim. (4) The
+**temporal variant (`TEMP_W=2`) did not complete** — DashScope returned `insufficient quota` (the
+free developer tier ended 2026-04-15), so the temporal soft-rank delta (baseline tw0 vs variant tw2)
+is **still open**. **Next:** top up Qwen credit, run tw0-vs-tw2 on ≥3 conv to clear the noise floor;
+then re-establish the full-10-conv number with rerank ON for an apples-to-apples vs the 60.6% floor.
+
+---
+
 ## F14 — Retrieval-breadth ablation did NOT move the weak categories (negative result)
 
 **Claim:** widening retrieval (more candidates + bigger answer context + forced graph expansion)

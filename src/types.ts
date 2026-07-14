@@ -71,6 +71,7 @@ export interface ScoredMemory {
     recency: number;
     importance: number;
     frequency: number;
+    temporal: number;
   };
 }
 
@@ -80,6 +81,10 @@ export interface ScoringWeights {
   recency: number;
   importance: number;
   frequency: number;
+  /** World-time temporal-fit weight: how much a memory's valid-time proximity to the query's
+   *  time anchor boosts it. Only bites when the query resolves to a time (else fit is constant,
+   *  so ordering is unchanged). Soft-rank, NOT a hard filter — see scorer.temporalFit. */
+  temporal: number;
   /** Recency decay rate per hour (Generative Agents use ~0.995 => slow decay). */
   recencyDecayPerHour: number;
 }
@@ -94,5 +99,6 @@ export const DEFAULT_WEIGHTS: ScoringWeights = {
   recency: 0.5,
   importance: 1.0,
   frequency: 0.3,
+  temporal: 2.0,
   recencyDecayPerHour: 0.995,
 };

@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync } fr
 import { join } from "node:path";
 import { makeProvider } from "../providers/factory.js";
 import { MemoryAgent } from "../engine/memoryAgent.js";
+import { DEFAULT_WEIGHTS } from "../types.js";
 import { answer } from "./answerer.js";
 import { judge } from "./judge.js";
 
@@ -49,26 +50,45 @@ async function main() {
   const CAND = Number(process.env.CANDIDATES ?? 20);
   const TOKB = Number(process.env.TOKEN_BUDGET ?? 2000);
   const FORCE_GRAPH = process.env.FORCE_GRAPH === "1";
-  const cfgTag = `${tag}__c${CAND}_t${TOKB}${FORCE_GRAPH ? "_g" : ""}`;
-  console.log(`\n=== ENGRAM on LOCOMO (provider: ${name}) ===\nsamples: ${N}/${data.length}, cat 5 excluded · candidates=${CAND} tokenBudget=${TOKB} forceGraph=${FORCE_GRAPH}\n`);
+  // Temporal soft-rank weight (scorer.temporalFit). Env-gated so baseline (TEMP_W=0) and variant
+  // can be A/B'd on the same provider/conversation to clear the LLM-judge noise floor.
+  const TEMP_W = Number(process.env.TEMP_W ?? DEFAULT_WEIGHTS.temporal);
+  const weights = { ...DEFAULT_WEIGHTS, temporal: TEMP_W };
+  const cfgTag = `${tag}__c${CAND}_t${TOKB}${FORCE_GRAPH ? "_g" : ""}_tw${TEMP_W}`;
+  console.log(`\n=== ENGRAM on LOCOMO (provider: ${name}) ===\nsamples: ${N}/${data.length}, cat 5 excluded · candidates=${CAND} tokenBudget=${TOKB} forceGraph=${FORCE_GRAPH} temporalW=${TEMP_W}\n`);
 
   const rows: { cat: number; correct: boolean; ms: number }[] = [];
   let skipped = 0;
   for (let si = 0; si < N; si++) {
     const s = data[si]!;
-    const agent = new MemoryAgent(provider, { retrieve: { candidates: CAND, tokenBudget: TOKB }, reranker });
+    const agent = new MemoryAgent(provider, { retrieve: { candidates: CAND, tokenBudget: TOKB }, reranker, weights });
     const cacheFile = join(cacheDir, `${s.sample_id}__${tag}.json`);
     const t0 = Date.now();
     if (existsSync(cacheFile)) {
       agent.import(JSON.parse(readFileSync(cacheFile, "utf8")));
       console.log(`[${si + 1}] ${s.sample_id}: loaded ${agent.stats().active} memories`);
     } else {
+      let attempted = 0;
+      let stored = 0;
+      let dropped = 0;
       for (const sess of sessions(s.conversation)) {
         const turns = sess.turns.map((t) => `[${sess.date}] ${t.speaker}: ${t.text}`);
-        await agent.rememberRaw(turns, { sessionDate: sess.date });
+        attempted += turns.filter((t) => t.trim().length > 0).length;
+        // withRetry wraps the whole batched ingest; rememberRaw ALSO retries per-batch and
+        // reports any turns it still had to drop, so a transient blip can't silently shrink
+        // the index and get baked into the cache below.
+        const r = await withRetry(() => agent.rememberRaw(turns, { sessionDate: sess.date }));
+        stored += r.stored;
+        dropped += r.dropped;
       }
-      writeFileSync(cacheFile, JSON.stringify(agent.allMemories()));
-      console.log(`[${si + 1}] ${s.sample_id}: indexed ${agent.stats().active} raw memories (${Math.round((Date.now() - t0) / 1000)}s)`);
+      // Coverage gate: only trust (and cache) a FULL ingest. A short index depresses accuracy
+      // non-reproducibly, so refuse to cache it — the next run re-ingests instead of inheriting a hole.
+      if (dropped > 0 || stored < attempted) {
+        console.warn(`[${si + 1}] ${s.sample_id}: INGEST SHORTFALL — stored ${stored}/${attempted} (dropped ${dropped}). NOT caching; re-run to complete.`);
+      } else {
+        writeFileSync(cacheFile, JSON.stringify(agent.allMemories()));
+      }
+      console.log(`[${si + 1}] ${s.sample_id}: indexed ${agent.stats().active}/${attempted} raw memories (${Math.round((Date.now() - t0) / 1000)}s)`);
     }
     const qas = s.qa.filter((q) => q.category !== 5).slice(0, qaLimit);
     for (const qa of qas) {
@@ -78,7 +98,13 @@ async function main() {
         // (not counted) rather than aborting the whole 10-conversation run.
         const rec = await withRetry(() => agent.recall(qa.question, { forceGraph: FORCE_GRAPH }));
         const ms = Date.now() - tq;
-        const ctx = rec.selected.map((m) => `- ${m.memory.text}`).join("\n") || "(none)";
+        // Time-CoT (DyG-RAG): present evidence in world-time order so the model can reason about
+        // sequence ("what happened before/after / most recently") instead of a scrambled bag.
+        const ctx =
+          [...rec.selected]
+            .sort((a, b) => (a.memory.validFrom ?? 0) - (b.memory.validFrom ?? 0))
+            .map((m) => `- ${m.memory.text}`)
+            .join("\n") || "(none)";
         const modelAnswer = await withRetry(() => answer(provider, qa.question, ctx));
         const verdict = await withRetry(() => judge(provider, qa.question, String(qa.answer), modelAnswer, false));
         rows.push({ cat: qa.category, correct: verdict.correct, ms });

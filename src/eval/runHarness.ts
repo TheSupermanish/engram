@@ -94,11 +94,12 @@ async function ingestRaw(agent: MemoryAgent, instance: LongMemInstance): Promise
   for (let si = 0; si < instance.haystack_sessions.length; si++) {
     const turns = instance.haystack_sessions[si]!.map((t) => `${t.role}: ${t.content}`);
     if (!turns.length) continue;
-    stored += await agent.rememberRaw(turns, {
+    const r = await agent.rememberRaw(turns, {
       qid: instance.question_id,
       layer: "episodic",
       sessionDate: instance.haystack_dates?.[si],
     });
+    stored += r.stored;
   }
   return stored;
 }

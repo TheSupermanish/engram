@@ -9,3 +9,6 @@ Every real benchmark run, appended automatically.
 | 2026-07-01T09:12:02.835Z | hybrid(gemini-chat+qwen-embed) | LOCOMO | 1 conv / 8 QA | 0% | ~66.9% | 193ms |
 | 2026-07-01T10:46:13.118Z | engram_hybrid_gemini-chat_qwen-embed_ | LOCOMO | 1 conv / 152 QA | 61.8% | ~66.9% | 213ms |
 | 2026-07-05T13:37:14.790Z | engram_hybrid_gemini-chat_qwen-embed_ | LOCOMO | 10 conv / 1540 QA | 60.6% | ~66.9% | 684ms |
+| 2026-07-06T05:48:05.432Z | engram_hybrid_gemini-chat_qwen-embed___c20_t2000 | LOCOMO | 1 conv / 152 QA | 59.2% | ~66.9% | 192ms |
+| 2026-07-06T06:11:24.345Z | engram_hybrid_gemini-chat_qwen-embed___c48_t4000_g | LOCOMO | 1 conv / 152 QA | 58.6% | ~66.9% | 199ms |
+| 2026-07-14T02:48:40.977Z | engram_qwen__c20_t2000_tw0 | LOCOMO | 1 conv / 152 QA | 64.5% | ~66.9% | 466ms |

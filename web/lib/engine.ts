@@ -222,6 +222,7 @@ export function serializeScored(s: ScoredMemory, now: number) {
       recency: +s.components.recency.toFixed(4),
       importance: +s.components.importance.toFixed(4),
       frequency: +s.components.frequency.toFixed(4),
+      temporal: +s.components.temporal.toFixed(4),
     },
   };
 }

@@ -28,8 +28,10 @@ export interface RetrieveOptions {
   useRerank: boolean;
   /** Expand the candidate set via graph neighbours before ranking (set by the router). */
   useGraph: boolean;
-  /** Bi-temporal anchor (set by the router): a world-time for point-in-time questions, or
-   *  "latest" for knowledge-update/now questions. Undefined → no temporal filtering. */
+  /** World-time anchor set by the router (routeQuery → resolveQueryTime): a ms timestamp for
+   *  point-in-time questions, or "latest" for knowledge-update/now questions. Point-in-time is
+   *  applied as a SOFT rank term (scorer.temporalFit), never a hard filter, so evidence is never
+   *  hidden; only "latest" hard-drops tombstoned (superseded) facts. Undefined → no temporal effect. */
   tQuery?: number | "latest";
   weights: ScoringWeights;
 }
@@ -104,10 +106,12 @@ export async function retrieve(
     }
   }
 
-  // Bi-temporal filter: drop facts out of scope for the query's time anchor (point-in-time
-  // or latest). Facts with no temporal info always pass — we only remove positive out-of-scope.
-  if (opts.tQuery !== undefined) {
-    const keep = new Set(filterTemporal(candidates.map((c) => c.memory), opts.tQuery).map((m) => m.id));
+  // Bi-temporal handling. Point-in-time anchors are applied SOFTLY in scoreMemory (below) so we
+  // never hide a fact stated later about an earlier time. Only "latest" hard-drops tombstoned
+  // facts (valid===false) — a no-op until the supersession path tombstones anything, and correct
+  // once it does. Facts with no temporal info always pass.
+  if (opts.tQuery === "latest") {
+    const keep = new Set(filterTemporal(candidates.map((c) => c.memory), "latest").map((m) => m.id));
     candidates = candidates.filter((c) => keep.has(c.memory.id));
   }
 
@@ -135,7 +139,7 @@ export async function retrieve(
   }
 
   const ranked = candidates
-    .map((c, i) => scoreMemory(c.memory, relevances[i] ?? 0, now, opts.weights))
+    .map((c, i) => scoreMemory(c.memory, relevances[i] ?? 0, now, opts.weights, opts.tQuery))
     .sort((a, b) => b.score - a.score);
 
   // Extractive packing into the token budget.

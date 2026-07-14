@@ -178,7 +178,7 @@ export class MemoryAgent {
     const now = this.clock();
     const decision =
       opts.route === false
-        ? { kind: "simple" as const, ...this.base, useRerank: false, useGraph: false }
+        ? { kind: "simple" as const, ...this.base, useRerank: false, useGraph: false, tQuery: undefined }
         : routeQuery(query, this.base);
 
     const result = await retrieve(
@@ -191,6 +191,7 @@ export class MemoryAgent {
         candidates: decision.candidates,
         useRerank: decision.useRerank,
         useGraph: opts.forceGraph || decision.useGraph,
+        tQuery: decision.tQuery,
         weights: this.weights,
       },
       this.reranker,
@@ -258,25 +259,53 @@ export class MemoryAgent {
    * call). This guarantees the answer-bearing sentence is retrievable even when LLM extraction
    * would have dropped or compressed it. Embeds in batches to stay within API limits.
    * Extraction/consolidation can layer on top of this — it is not a replacement for memory.
+   *
+   * Returns { stored, dropped } so the caller can detect silent under-indexing: a transient embed
+   * failure used to `continue` past a whole batch with no signal, baking a short index into the
+   * eval cache and depressing (non-reproducibly) the reported score. We now retry each batch and
+   * REPORT the shortfall so the caller can refuse to trust/cache a partial ingest.
    */
-  async rememberRaw(texts: string[], meta: Record<string, unknown> = {}): Promise<number> {
+  async rememberRaw(
+    texts: string[],
+    meta: Record<string, unknown> = {}
+  ): Promise<{ stored: number; dropped: number }> {
     const now = this.clock();
     const validFrom = parseDate(meta.sessionDate) ?? now; // world-time of this session
     const clean = texts.map((t) => t.trim()).filter((t) => t.length > 0);
     let stored = 0;
+    let dropped = 0;
     const BATCH = 10; // DashScope embedding input-array cap
+    const EMBED_TRIES = 3;
     for (let i = 0; i < clean.length; i += BATCH) {
       const chunk = clean.slice(i, i + BATCH);
-      let embeddings: number[][];
-      try {
-        embeddings = await this.provider.embed(chunk);
-      } catch {
-        continue; // skip a failed batch rather than abort
+      // Retry the batch on a transient embed error (linear backoff) instead of silently
+      // dropping up to BATCH verbatim turns on the first blip.
+      let embeddings: number[][] | null = null;
+      for (let attempt = 0; attempt < EMBED_TRIES; attempt++) {
+        try {
+          embeddings = await this.provider.embed(chunk);
+          break;
+        } catch (e) {
+          if (attempt === EMBED_TRIES - 1) {
+            console.warn(
+              `[rememberRaw] embed batch failed after ${EMBED_TRIES} tries, dropping ${chunk.length} turns: ${String((e as Error)?.message ?? e).slice(0, 120)}`
+            );
+          } else {
+            await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+          }
+        }
+      }
+      if (!embeddings) {
+        dropped += chunk.length;
+        continue;
       }
       for (let j = 0; j < chunk.length; j++) {
         const embedding = embeddings[j];
         const text = chunk[j]!;
-        if (!embedding) continue;
+        if (!embedding) {
+          dropped++;
+          continue;
+        }
         const entities = naiveEntities(text);
         const memory: Memory = {
           id: randomUUID(),
@@ -298,6 +327,6 @@ export class MemoryAgent {
         stored++;
       }
     }
-    return stored;
+    return { stored, dropped };
   }
 }

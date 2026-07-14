@@ -21,6 +21,34 @@ export interface RouteDecision extends RouteBase {
   useRerank: boolean;
   /** Expand from top vector hits to graph neighbours (connected facts). */
   useGraph: boolean;
+  /** World-time anchor for temporal soft-ranking (scorer.temporalFit): a ms timestamp for
+   *  point-in-time questions, "latest" for now/knowledge-update questions, or undefined when the
+   *  query carries no resolvable time. Zero-dep heuristic — see resolveQueryTime. */
+  tQuery?: number | "latest";
+}
+
+// "now"-ish language → the freshest world-time facts should win (knowledge-update questions).
+const LATEST = /\b(now|nowadays|currently|current|these days|right now|latest|most recent|recently|today|anymore|still)\b/i;
+// A bare 4-digit year (1900-2099) is the cheapest reliable point-in-time anchor.
+const YEAR = /\b(19|20)\d{2}\b/;
+
+/**
+ * Resolve a query's world-time anchor with a zero-dependency heuristic (no per-query LLM call).
+ * Conservative by design: returns undefined unless the query clearly names a time, so non-temporal
+ * queries get a constant temporal fit and their ranking is untouched.
+ *   - explicit year ("in 2022") → mid-year ms (minimises worst-case gap within the year).
+ *   - "now"/"currently"/"these days" → "latest".
+ * Relative phrases ("before I moved") need session context and an LLM rewrite — deferred; they
+ * fall through to undefined here rather than being resolved wrongly.
+ */
+export function resolveQueryTime(query: string): number | "latest" | undefined {
+  const ym = query.match(YEAR);
+  if (ym) {
+    const year = Number(ym[0]);
+    if (year >= 1900 && year <= 2099) return Date.UTC(year, 6, 1);
+  }
+  if (LATEST.test(query)) return "latest";
+  return undefined;
 }
 
 // Note: "first"/"last" deliberately excluded — they collide with "first name"/"last name"
@@ -40,6 +68,7 @@ export function classify(query: string): QueryKind {
 
 export function routeQuery(query: string, base: RouteBase): RouteDecision {
   const kind = classify(query);
+  const tQuery = resolveQueryTime(query);
   if (kind === "simple") {
     return {
       kind,
@@ -49,6 +78,7 @@ export function routeQuery(query: string, base: RouteBase): RouteDecision {
       // surface a single needle fact. The cross-encoder is what makes factual recall work.
       useRerank: true,
       useGraph: false,
+      tQuery,
     };
   }
   // Hard query: widen the net, expand via the graph, and rerank for accurate relevance.
@@ -59,5 +89,6 @@ export function routeQuery(query: string, base: RouteBase): RouteDecision {
     useRerank: true,
     // Graph expansion targets multi-hop/relational connections specifically.
     useGraph: kind === "multihop",
+    tQuery,
   };
 }
