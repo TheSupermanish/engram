@@ -55,6 +55,8 @@ export interface MemoryAgentConfig {
   reranker?: Reranker;
   /** Injected for testability; defaults to Date.now. */
   clock?: () => number;
+  /** Master switch to enable associative constraint retrieval. */
+  useConstraints?: boolean;
 }
 
 export class MemoryAgent {
@@ -66,6 +68,7 @@ export class MemoryAgent {
   private base: { tokenBudget: number; candidates: number };
   private reranker?: Reranker;
   private clock: () => number;
+  private useConstraints: boolean;
 
   constructor(
     private provider: Provider,
@@ -77,6 +80,7 @@ export class MemoryAgent {
     this.forgetting = cfg.forgetting ?? DEFAULT_FORGETTING;
     this.reranker = cfg.reranker;
     this.clock = cfg.clock ?? Date.now;
+    this.useConstraints = cfg.useConstraints ?? false;
     this.base = {
       tokenBudget: cfg.retrieve?.tokenBudget ?? 512,
       candidates: cfg.retrieve?.candidates ?? 20,
@@ -202,6 +206,7 @@ export class MemoryAgent {
         candidates: decision.candidates,
         useRerank: decision.useRerank,
         useGraph: opts.forceGraph || decision.useGraph,
+        useConstraints: this.useConstraints,
         tQuery: decision.tQuery,
         weights: this.weights,
       },

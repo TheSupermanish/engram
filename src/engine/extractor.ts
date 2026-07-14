@@ -19,6 +19,15 @@ Rules:
 - DELETE (with targetId) when a statement invalidates an existing memory.
 - importance is 0..1 (0.9+ = critical/identity, 0.5 = useful, <0.3 = trivial).
 - entities = key named things mentioned.
+- For each memory, specify its "kind":
+  - "episodic": A memory of a specific event or observation.
+  - "state": A standing fact about the user's current state (e.g., "I am in London").
+  - "goal": A user's stated goal (e.g., "I want to learn piano").
+  - "value": A core value or principle (e.g., "Honesty is important to me").
+  - "preference": A user's preference (e.g., "I prefer coffee over tea").
+- ONLY for constraints (state, goal, value, preference), add a "governs" field: an array of 3-6
+  lowercase concept tags defining when the constraint applies (e.g., a preference for coffee
+  governs ["drinks", "beverages", "cafe"]). Episodic memories should omit "governs".
 - One memory object per atomic fact. Keep "text" a single self-contained sentence.
 - PRESERVE CONCRETE SPECIFICS verbatim: numbers, durations, dates, names, places, titles,
   degrees, amounts (e.g. "45 minutes", "Business Administration", "every 90 days"). These are
@@ -78,6 +87,8 @@ export async function extractMemories(
         ? m.triples.filter((t) => t && t.s && t.o).map((t) => ({ s: String(t.s), r: String(t.r ?? "rel"), o: String(t.o) }))
         : [],
       validAt: typeof m.validAt === "string" ? m.validAt : null,
+      kind: m.kind ?? "episodic",
+      governs: Array.isArray(m.governs) ? m.governs : [],
     }));
 }
 

@@ -11,13 +11,14 @@
  */
 
 import type { EmbeddingProvider } from "../providers/provider.js";
-import type { Memory, ScoredMemory, ScoringWeights } from "../types.js";
+import { isConstraint, type Memory, type ScoredMemory, type ScoringWeights } from "../types.js";
 import { cosine, type VectorStore } from "../store/vectorStore.js";
 import type { Reranker } from "./reranker.js";
 import type { MemoryGraph } from "./graph.js";
 import { bm25ScoreMap } from "./bm25.js";
 import { filterTemporal } from "./temporal.js";
 import { scoreMemory } from "./scorer.js";
+import { activateConstraints } from "./constraints.js";
 
 export interface RetrieveOptions {
   /** Hard cap on tokens of memory text injected into context. */
@@ -28,6 +29,8 @@ export interface RetrieveOptions {
   useRerank: boolean;
   /** Expand the candidate set via graph neighbours before ranking (set by the router). */
   useGraph: boolean;
+  /** Associatively activate constraints and inject them. */
+  useConstraints?: boolean;
   /** World-time anchor set by the router (routeQuery → resolveQueryTime): a ms timestamp for
    *  point-in-time questions, or "latest" for knowledge-update/now questions. Point-in-time is
    *  applied as a SOFT rank term (scorer.temporalFit), never a hard filter, so evidence is never
@@ -54,6 +57,22 @@ export interface RetrievalResult {
   reranked: boolean;
   /** How many memories the graph layer added beyond the vector candidates. */
   graphExpanded: number;
+  /** How many associatively-activated constraints were injected. */
+  constraintsInjected: number;
+}
+
+const STOPWORDS = new Set([
+  "the", "and", "for", "you", "what", "where", "when", "should",
+  "would", "could", "with", "that", "this", "have", "has", "are",
+  "was", "were", "will", "can", "i", "my", "me", "we", "our", "do",
+  "does", "tonight", "today", "now",
+]);
+
+/** Lowercase word tokens of length >= 3, deduped, minus a tiny stopword set. */
+export function queryConcepts(query: string): string[] {
+    const tokens = query.toLowerCase().match(/\b\w+\b/g) ?? [];
+    const concepts = tokens.filter(t => t.length >= 3 && !STOPWORDS.has(t));
+    return [...new Set(concepts)];
 }
 
 export async function retrieve(
@@ -67,7 +86,7 @@ export async function retrieve(
 ): Promise<RetrievalResult> {
   const [queryVec] = await embedder.embed([query]);
   if (!queryVec) {
-    return { selected: [], ranked: [], tokensUsed: 0, reranked: false, graphExpanded: 0 };
+    return { selected: [], ranked: [], tokensUsed: 0, reranked: false, graphExpanded: 0, constraintsInjected: 0 };
   }
 
   let candidates = store.search(queryVec, opts.candidates);
@@ -142,23 +161,63 @@ export async function retrieve(
     .map((c, i) => scoreMemory(c.memory, relevances[i] ?? 0, now, opts.weights, opts.tQuery))
     .sort((a, b) => b.score - a.score);
 
-  // Extractive packing into the token budget.
-  const selected: ScoredMemory[] = [];
-  let tokensUsed = 0;
-  for (const sm of ranked) {
-    const cost = estimateTokens(sm.memory.text);
-    if (tokensUsed + cost > opts.tokenBudget) continue;
-    selected.push(sm);
-    tokensUsed += cost;
+  // --- Start packing ---
+  let constraintsInjected = 0;
+  const constraintsToInject: ScoredMemory[] = [];
+  let constraintTokensUsed = 0;
+
+  if (opts.useConstraints && graph) {
+    // Seed activation with concepts from the query and top-ranked episodic candidates.
+    const episodicEntities = ranked.slice(0, 8).flatMap(s => s.memory.entities);
+    const seeds = [...new Set([...queryConcepts(query), ...episodicEntities])];
+    const { activated, standing } = activateConstraints(store, graph, seeds, { standingLimit: 3 });
+    const constraints = [...activated, ...standing];
+    const constraintBudget = Math.round(opts.tokenBudget * 0.3);
+
+    for (const mem of constraints) {
+      const cost = estimateTokens(mem.text);
+      if (constraintTokensUsed + cost > constraintBudget) continue;
+      constraintsToInject.push({
+        memory: mem,
+        score: 1.0, // Non-episodic; score is not from ranking.
+        components: { relevance: 1, recency: 0, importance: mem.importance, frequency: 0, temporal: 0 }
+      });
+      constraintTokensUsed += cost;
+      constraintsInjected++;
+    }
   }
 
-  return { selected, ranked, tokensUsed, reranked, graphExpanded };
+  // Pack episodic memories into the remaining budget.
+  const episodicSelected: ScoredMemory[] = [];
+  let episodicTokensUsed = 0;
+  const remainingBudget = opts.tokenBudget - constraintTokensUsed;
+  const alreadyInjectedIds = new Set(constraintsToInject.map(c => c.memory.id));
+
+  for (const sm of ranked) {
+    // Don't re-add an injected constraint, or any other constraint that wasn't associatively activated.
+    if (alreadyInjectedIds.has(sm.memory.id) || isConstraint(sm.memory)) continue;
+    const cost = estimateTokens(sm.memory.text);
+    if (episodicTokensUsed + cost > remainingBudget) continue;
+    episodicSelected.push(sm);
+    episodicTokensUsed += cost;
+  }
+
+  // Constraints go first to frame the context.
+  const selected = [...constraintsToInject, ...episodicSelected];
+  const tokensUsed = constraintTokensUsed + episodicTokensUsed;
+
+  return { selected, ranked, tokensUsed, reranked, graphExpanded, constraintsInjected };
 }
 
 /** Format selected memories for injection into the model context. */
 export function formatForContext(selected: ScoredMemory[]): string {
   if (!selected.length) return "(no relevant memories)";
-  return selected.map((s) => `- ${s.memory.text}`).join("\n");
+  return selected.map((s) => {
+    if (s.memory.kind && s.memory.kind !== "episodic") {
+      return `- [${s.memory.kind.toUpperCase()}] ${s.memory.text}`;
+    }
+    return `- ${s.memory.text}`;
+  }).join("\n");
 }
 
 export function selectedMemories(result: RetrievalResult): Memory[] {

@@ -2,7 +2,7 @@
 import type { EmbeddingProvider } from "../providers/provider.js";
 import { InMemoryVectorStore } from "../store/vectorStore.js";
 import { MemoryGraph } from "../engine/graph.js";
-import { retrieve } from "../engine/retriever.js";
+import { retrieve, formatForContext } from "../engine/retriever.js";
 import { activateConstraints } from "../engine/constraints.js";
 import { DEFAULT_WEIGHTS, type Memory } from "../types.js";
 
@@ -86,9 +86,20 @@ Query: ${query}`);
   console.log(`   -> activated: ${activationResult.activated.map((m) => m.id).join(", ") || "(none)"}`);
   console.log(`   -> standing: ${activationResult.standing.map((m) => m.id).join(", ") || "(none)"}`);
 
-  const pass = !inSimilarity && inActivation;
+  // (c) END-TO-END through retrieve() with useConstraints on: the constraint must reach `selected`
+  //     AND be labelled by formatForContext, proving the Phase 2 read-path wiring, not just the
+  //     activation primitive. useGraph:false so this can ONLY come via the constraint path.
+  const wired = await retrieve(embedder, store, query, now, { ...baseOpts, useRerank: false, useGraph: false, useConstraints: true }, undefined, graph);
+  const ctx = formatForContext(wired.selected);
+  const inWired = wired.selected.some((s) => s.memory.id === constraint.id);
+  const labelled = ctx.includes("[VALUE]") && ctx.includes(constraint.text);
   console.log(`
-${pass ? "✓ PASS" : "✗ FAIL"}: associative activation surfaced a constraint that similarity search missed.
+(c) Through recall/retrieve (useConstraints:true): constraint in context? ${inWired ? "✓ YES" : "✗ no"}  labelled [VALUE]? ${labelled ? "✓" : "✗"}  (injected=${wired.constraintsInjected})`);
+  console.log(`   -> context:\n${ctx.split("\n").map((l) => "      " + l).join("\n")}`);
+
+  const pass = !inSimilarity && inActivation && inWired && labelled;
+  console.log(`
+${pass ? "✓ PASS" : "✗ FAIL"}: associative activation surfaced (and injected+labelled) a constraint that similarity search missed.
 `);
 
   process.exit(pass ? 0 : 1);
