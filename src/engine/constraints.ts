@@ -1,6 +1,32 @@
 
 import { Memory, isConstraint } from '../types.js';
 
+// Half-life (days) for how fast a constraint of each kind goes stale. Durable kinds = Infinity.
+export const KIND_HALFLIFE_DAYS: Record<string, number> = {
+  // state half-life 60d + threshold 0.25 => only states older than ~4 months are dropped, so
+  // durable/chronic states (chronic pain, IBS) at short gaps survive while a months-old transient
+  // (a sunburn) is dropped. Time alone cannot fully separate chronic from transient — the
+  // defer-to-present answerer handles the rest semantically. See FINDINGS.
+  state: 60,
+  preference: 120,
+  value: Infinity,
+  goal: Infinity,
+  causal: Infinity,
+  episodic: 60,
+};
+
+/**
+ * Calculates a weight for a memory based on its age and kind.
+ * 1.0 = fresh/durable, ->0 = stale. ageDays = now - validFrom (in days).
+ */
+export function stalenessWeight(kind: string | undefined, ageDays: number): number {
+  const hl = KIND_HALFLIFE_DAYS[kind ?? 'episodic'] ?? Infinity;
+  if (!isFinite(hl)) return 1;
+  return Math.pow(0.5, Math.max(0, ageDays) / hl);
+}
+
+export const STALE_SKIP_THRESHOLD = 0.25;
+
 export interface ActivationResult {
   activated: Memory[];
   standing: Memory[];

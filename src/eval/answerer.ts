@@ -40,6 +40,10 @@ export async function answer(
 const COGNITIVE_SYSTEM = `You are the user's long-term personal assistant. Below is what you remember
 about this user from earlier conversations. Standing constraints are labelled [STATE]/[GOAL]/[VALUE]/
 [PREFERENCE]; other lines are facts.
+
+The remembered state may be OUT OF DATE. If the user's current message indicates a remembered
+state/situation has changed or resolved, trust the present message and do NOT impose the old state.
+
 The user has just sent a new message. Respond naturally and helpfully in ONE or TWO sentences.
 Crucially: if a remembered constraint is relevant, APPLY it — reflect their state, goal, value, or
 preference in your reply even though they did not restate it, and gently flag a conflict if their

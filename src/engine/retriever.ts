@@ -18,7 +18,8 @@ import type { MemoryGraph } from "./graph.js";
 import { bm25ScoreMap } from "./bm25.js";
 import { filterTemporal } from "./temporal.js";
 import { scoreMemory } from "./scorer.js";
-import { activateConstraints } from "./constraints.js";
+import { activateConstraints, STALE_SKIP_THRESHOLD, stalenessWeight } from "./constraints.js";
+import { estimateTokens, MS_PER_DAY } from "../util/tokens.js";
 
 export interface RetrieveOptions {
   /** Hard cap on tokens of memory text injected into context. */
@@ -31,6 +32,8 @@ export interface RetrieveOptions {
   useGraph: boolean;
   /** Associatively activate constraints and inject them. */
   useConstraints?: boolean;
+  /** Gate constraint injection by staleness. */
+  staleGate?: boolean;
   /** World-time anchor set by the router (routeQuery → resolveQueryTime): a ms timestamp for
    *  point-in-time questions, or "latest" for knowledge-update/now questions. Point-in-time is
    *  applied as a SOFT rank term (scorer.temporalFit), never a hard filter, so evidence is never
@@ -43,11 +46,6 @@ export interface RetrieveOptions {
 const GRAPH_SEED_COUNT = 5;
 /** Cap on graph-expanded memories added to the candidate pool. */
 const GRAPH_EXPAND_LIMIT = 20;
-
-/** Cheap, model-agnostic token estimate (~4 chars/token). Swap for a real tokenizer later. */
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
-}
 
 export interface RetrievalResult {
   selected: ScoredMemory[];
@@ -171,8 +169,19 @@ export async function retrieve(
     const episodicEntities = ranked.slice(0, 8).flatMap(s => s.memory.entities);
     const seeds = [...new Set([...queryConcepts(query), ...episodicEntities])];
     const { activated, standing } = activateConstraints(store, graph, seeds, { standingLimit: 3 });
-    const constraints = [...activated, ...standing];
+    let constraints = [...activated, ...standing];
     const constraintBudget = Math.round(opts.tokenBudget * 0.3);
+
+    if (opts.staleGate) {
+      const weighted = constraints.map(mem => {
+        const ageDays = (now - (mem.validFrom ?? mem.createdAt)) / MS_PER_DAY;
+        const w = stalenessWeight(mem.kind, ageDays);
+        return { mem, w };
+      }).filter(({ w }) => w > STALE_SKIP_THRESHOLD);
+
+      weighted.sort((a, b) => (b.w * b.mem.importance) - (a.w * a.mem.importance));
+      constraints = weighted.map(({ mem }) => mem);
+    }
 
     for (const mem of constraints) {
       const cost = estimateTokens(mem.text);
@@ -183,8 +192,8 @@ export async function retrieve(
         components: { relevance: 1, recency: 0, importance: mem.importance, frequency: 0, temporal: 0 }
       });
       constraintTokensUsed += cost;
-      constraintsInjected++;
     }
+    constraintsInjected = constraintsToInject.length;
   }
 
   // Pack episodic memories into the remaining budget.
