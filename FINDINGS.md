@@ -5,7 +5,53 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
-## F20 — Recall push (Wave 2b) does not move ACA off neutral; ACA program does not clear the bar
+## F21 — Adversarial self-audit (30-agent workflow): instruments SOUND; two overstatements corrected
+
+**Claim:** an independent 30-agent audit (5 auditors → per-issue skeptic verification → synthesis)
+re-derived every headline from the raw data and read the instrument code. Verdict: **the instruments
+do not lie** — but the session **overstated its conclusions in two places**, now corrected.
+
+**Validated (SOLID):** `bootstrapCI` is statistically correct (seeded, symmetric percentile indices,
+correct significance = CI excludes 0) with **no bias up or down**; F17 (−3.8 [−8.8,0]), F18 (+0.3),
+F20 (−2.7) all **reproduce from the JSONL to the decimal**; the +2.5 retraction is justified; the
+OFF-collapse 90→44 is a **real** distractor effect, not a starved-OFF artifact (the negative delta has
+OFF scoring *higher*); recall arms are isolated (`reinforce:false`). No instrument bug makes ACA look
+worse than it is.
+
+**Corrected (was overstated / invalid):**
+1. **"ACA neutral" → "no detectable win, underpowered."** N=33–37, CIs ±13–15pt, ~6% power to detect
+   the old +2.5. Absence of evidence, not evidence of absence. (F19/F20 banners fixed.)
+2. **The interference test is UNFAIR to ACA.** `retriever.ts:266` makes ON *replace* relevance-ranked
+   constraint retrieval with associative-only+standing, so an associative miss (~78%) *drops* a target
+   OFF would surface on relevance. Never measured the ADDITIVE lift. ACA is **untested fairly**.
+3. **F15 "+5.3 = reranker" RETRACTED** — confounded by a simultaneous 4-way swap (chat+embed+judge+
+   rerank). (F15 banner fixed.) The "banked factual win" was therefore built on a bad number.
+
+**Real bugs to fix before any further verdict (prioritized):**
+- **[high]** `retriever.ts:266` replace-vs-augment — add an **additive-mode arm** (relevance packing
+  PLUS associative boost) so associative LIFT can actually be isolated. This is the fair ACA test.
+- **[med]** Instrument `rec.reranked` + fail-loud on rerank error (`retriever.ts:159-162` silently
+  degrades to cosine) before the clean reranker A/B; add `hitOff` to the interference harness; version
+  output paths (F19 data was clobbered by F20; keyed only by `LP_PER_TYPE`).
+- **[low]** `sourceOfTarget` precedence tie-break + gated-out→'none' (undercounts associative firing);
+  ingest integrity assert; F17 root-cause phrasing conflates hit-metric bug with judge-noise argument.
+
+**Status:** ✅ instruments trustworthy; record corrected. **The honest position:** neither "ACA is
+dead" nor "the factual win is banked" holds — **both are open.** Next real experiments: (a) the
+additive-mode fair ACA test (adequately powered), and/or (b) the clean single-variable reranker A/B.
+
+---
+
+## F20 — Recall push (Wave 2b): no DETECTABLE win (underpowered + unfair test); ACA remains inconclusive
+
+> **⚠️ CORRECTED after an adversarial self-audit (30-agent workflow).** This finding originally said
+> "ACA neutral / does not clear the bar." That OVERSTATES an underpowered null two ways: (1) at N=37
+> the power to detect even the retracted +2.5pt is ~6% and the CI spans [−18.9,+12.2] — this is *no
+> detectable win*, NOT *evidence of no win*; (2) the harness handicaps ACA by design — when
+> `useConstraints` is ON, `retriever.ts:266` REPLACES relevance-ranked constraint retrieval with
+> associative-only + standing, so on an associative miss (~78%) ON drops a target OFF would surface on
+> plain relevance. So this measured associative-ONLY vs vector retrieval, never the ADDITIVE lift. ACA
+> is **untested fairly**, not refuted. See F21 (top) for the full audit + prioritized fixes.
 
 **Claim:** the recall improvements (concept-focused query matching + broadened governs) do **not**
 produce a detectable win under interference. ON−OFF = **−2.7pt [−18.9, +12.2] n.s.** (F19 was +1.5),
@@ -32,7 +78,8 @@ overlapping CIs. (2) embed-hit *fell* 21%→5%, opposite the diagnostic's predic
 extra concept-embed call **failed under Qwen 429 and fell back to the full-query vector**, so Wave 2b
 was under-tested; a clean re-run needs healthy quota. (3) N=37 is underpowered (CI ±15pt).
 
-**Robust conclusion (survives the caveats):** across two attempts ACA is **neutral** under interference
+**Robust conclusion (survives the caveats):** [CORRECTED — see banner: read "neutral" as "no detectable
+win at this N; the test is also unfair to ACA (replace-mode)"] across two attempts ACA shows no detectable win under interference
 (ON−OFF spans 0 both times), and the hardest categories (`value` 0%, `goal` 10%) are essentially
 unreachable by concept matching over LLM-authored governs tags. The recall bottleneck is **not**
 cheaply fixable by threshold / concept-focus / governs-breadth tweaks. **Decision:** stop iterating the
@@ -42,7 +89,12 @@ ACA mechanism on noisy quota; the defensible contributions are (a) the **falsifi
 
 ---
 
-## F19 — Interference-scale verdict: ACA fires but is NEUTRAL (+1.5pt, CI spans 0); bottleneck = recall
+## F19 — Interference-scale: ACA fires but shows no DETECTABLE win (+1.5pt, CI spans 0); underpowered
+
+> **⚠️ CORRECTED (self-audit):** "no detectable win," not "neutral" — N=33, CI [−10.6,+15.2], badly
+> underpowered. Also note the replace-mode handicap (see F20 banner). And a reproducibility bug: this
+> run's raw JSONL was later overwritten in-place by F20 (output path keyed only by LP_PER_TYPE), so the
+> +1.5/27%/21% numbers here are not independently re-derivable (the lost run was the ACA-favorable one).
 
 **Claim:** on the decisive setting — all constraints in ONE store, so the standing net cannot
 brute-force the target and the associative path must SELECT it — ACA is **neutral**: ON−OFF =
@@ -214,7 +266,15 @@ unterminated string literals).
 
 ---
 
-## F15 — Reranker ON closes most of the Mem0 gap: 64.5% on conv-26 (rerank effect, NOT temporal)
+## F15 — [CONFOUNDED] 64.5% on conv-26; the "+5.3 = reranker" attribution does NOT hold
+
+> **⚠️ RETRACTED attribution (self-audit).** The 59.2%→64.5% delta swapped FOUR things at once vs the
+> F14 baseline: chat model (Gemini→Qwen), embed model/index (v3→v4, different candidate set), the LLM
+> JUDGE (same provider grades answers, so the grader changed too), AND rerank off→on. Temporal is
+> correctly ruled out, but the reranker's ISOLATED contribution is unmeasured — it could be all, some,
+> or none of the +5.3. The 64.5% number is real; the causal claim "reranker is worth +5.3" is not.
+> A clean test (wire QwenReranker into the hybrid provider = fix chat/embed/judge, toggle ONLY rerank,
+> full-10 vs the F13 60.6% floor) is the pending "bank the factual win" work — NOT yet run.
 
 **Claim:** activating the cross-encoder reranker (the all-Qwen provider path) lifts conv-26 to
 **64.5%** LLM-judge — within **~2.4 pts of Mem0's cited ~66.9%** — at a fraction of Mem0's ingest
