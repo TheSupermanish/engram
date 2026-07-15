@@ -226,10 +226,10 @@ async function main() {
   const onScore = results.reduce((sum, r) => sum + r.jOnScore, 0) / results.length;
   const gateScore = results.reduce((sum, r) => sum + r.jGateScore, 0) / results.length;
 
-  type TypeStats = { n: number; off: number; on: number; gate: number; onHits: number; gateHits: number; created: number; lexical: number; standing: number; none: number };
+  type TypeStats = { n: number; off: number; on: number; gate: number; onHits: number; gateHits: number; created: number; lexical: number; embedding: number; standing: number; none: number };
   const byType: Record<string, TypeStats> = {};
   for (const r of results) {
-    if (!byType[r.relation_type]) byType[r.relation_type] = { n: 0, off: 0, on: 0, gate: 0, onHits: 0, gateHits: 0, created: 0, lexical: 0, standing: 0, none: 0 };
+    if (!byType[r.relation_type]) byType[r.relation_type] = { n: 0, off: 0, on: 0, gate: 0, onHits: 0, gateHits: 0, created: 0, lexical: 0, embedding: 0, standing: 0, none: 0 };
     const entry = byType[r.relation_type]!;
     entry.n++;
     entry.off += r.jOffScore;
@@ -238,8 +238,10 @@ async function main() {
     if (r.hitOn) entry.onHits++;
     if (r.hitGate) entry.gateHits++;
     if (r.constraintCreated) entry.created++;
-    // Attribute the ON-arm activation source: lexical (ACA fired) vs standing (fallback) vs none.
+    // Attribute the ON-arm activation source: the ASSOCIATIVE path (lexical exact-string OR Wave-2
+    // embedding) vs the standing safety-net fallback vs none.
     if (r.activationSourceOn === "lexical") entry.lexical++;
+    else if (r.activationSourceOn === "embedding") entry.embedding++;
     else if (r.activationSourceOn === "standing") entry.standing++;
     else entry.none++;
   }
@@ -262,7 +264,9 @@ async function main() {
     "GATE-ON": `${(((stats.gate - stats.on) / stats.n) * 100).toFixed(1)}`,
     "created": `${((stats.created / stats.n) * 100).toFixed(0)}%`,
     "on-hit": `${((stats.onHits / stats.n) * 100).toFixed(0)}%`,
-    "lexical": `${((stats.lexical / stats.n) * 100).toFixed(0)}%`,
+    "assoc": `${(((stats.lexical + stats.embedding) / stats.n) * 100).toFixed(0)}%`,
+    "lex": `${((stats.lexical / stats.n) * 100).toFixed(0)}%`,
+    "embed": `${((stats.embedding / stats.n) * 100).toFixed(0)}%`,
     "standing": `${((stats.standing / stats.n) * 100).toFixed(0)}%`,
     "none": `${((stats.none / stats.n) * 100).toFixed(0)}%`,
   }));
@@ -278,14 +282,17 @@ async function main() {
   const ciGate = bootstrapCI(results.map((r) => r.jGateScore - r.jOffScore));
   const pct = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
   const lexicalOverall = results.filter((r) => r.activationSourceOn === "lexical").length / results.length;
+  const embeddingOverall = results.filter((r) => r.activationSourceOn === "embedding").length / results.length;
+  const assocOverall = lexicalOverall + embeddingOverall;
 
   console.log(`\nFalsifiable deltas (95% bootstrap CI, paired per-case):`);
   console.log(`  ACA ON  - OFF: ${pct(ciOn.mean)}pt [${pct(ciOn.lo)}, ${pct(ciOn.hi)}] ${ciOn.significant ? "SIGNIFICANT" : "n.s. (spans 0)"}`);
   console.log(`  ACA GATE- OFF: ${pct(ciGate.mean)}pt [${pct(ciGate.lo)}, ${pct(ciGate.hi)}] ${ciGate.significant ? "SIGNIFICANT" : "n.s. (spans 0)"}`);
-  console.log(`  Associative (lexical) activation hit rate: ${(lexicalOverall * 100).toFixed(1)}% ` +
-    `(the rest of any lift comes from the standing safety net, not the ACA associative path).`);
+  console.log(`  Associative activation hit rate: ${(assocOverall * 100).toFixed(1)}% ` +
+    `(lexical ${(lexicalOverall * 100).toFixed(0)}% + embedding ${(embeddingOverall * 100).toFixed(0)}%); ` +
+    `the rest is the standing safety net, not the associative path.`);
 
-  const summary = `OFF ${(offScore * 100).toFixed(1)}% | ACA ${(onScore*100).toFixed(1)}% (${pct(deltaOn)} [${pct(ciOn.lo)},${pct(ciOn.hi)}]) | ACA+gate ${(gateScore*100).toFixed(1)}% (${pct(deltaGate)}); lexical-hit ${(lexicalOverall*100).toFixed(0)}%; state gate-vs-on: ${(stateGateVsOn * 100).toFixed(1)} pts`;
+  const summary = `OFF ${(offScore * 100).toFixed(1)}% | ACA ${(onScore*100).toFixed(1)}% (${pct(deltaOn)} [${pct(ciOn.lo)},${pct(ciOn.hi)}]) | ACA+gate ${(gateScore*100).toFixed(1)}% (${pct(deltaGate)}); assoc-hit ${(assocOverall*100).toFixed(0)}% (lex ${(lexicalOverall*100).toFixed(0)}%/embed ${(embeddingOverall*100).toFixed(0)}%); state gate-vs-on: ${(stateGateVsOn * 100).toFixed(1)} pts`;
   console.log(`\nSummary: ${summary}`);
 }
 

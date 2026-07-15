@@ -46,6 +46,10 @@ export interface Memory {
   kind?: "episodic" | "state" | "goal" | "value" | "preference";
   /** For constraints, the concepts/situations this constraint governs. */
   governs?: string[];
+  /** Wave 2: embedding of the joined `governs` tags, computed at ingest, for concept-embedding
+   *  activation — match the query embedding against this to bridge the cue-trigger disconnect that
+   *  exact-string `governs` matching misses (F17). Constraints only. */
+  governsEmbedding?: number[];
 }
 
 /** The operation the extractor decided to apply for a candidate fact. */

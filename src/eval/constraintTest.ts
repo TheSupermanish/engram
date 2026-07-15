@@ -5,7 +5,7 @@ import { MemoryGraph } from "../engine/graph.js";
 import { retrieve, formatForContext } from "../engine/retriever.js";
 import { activateConstraints } from "../engine/constraints.js";
 import { bootstrapCI } from "../util/stats.js";
-import { DEFAULT_WEIGHTS, type Memory } from "../types.js";
+import { DEFAULT_WEIGHTS, isConstraint, type Memory } from "../types.js";
 
 /** Returns a fixed 4-d vector for the query; memory embeddings are set directly. */
 class StubEmbedder implements EmbeddingProvider {
@@ -115,7 +115,37 @@ Query: ${query}`);
 (d) Activation-source telemetry: C1="${srcC1}" (want lexical)  C2="${srcC2}" (want standing)  ${sourcesCorrect ? "✓" : "✗"}`);
   console.log(`(e) Bootstrap CI determinism: ${ciDeterministic ? "✓" : "✗"} (${ciA.mean.toFixed(3)} [${ciA.lo.toFixed(3)}, ${ciA.hi.toFixed(3)}])`);
 
-  const pass = !inSimilarity && inActivation && inWired && labelled && sourcesCorrect && ciDeterministic;
+  // (f) Wave 2: concept-embedding activation surfaces a constraint that BOTH similarity AND exact-string
+  //     lexical matching miss. C3's text embedding is orthogonal to the query (similarity misses) and its
+  //     governs tags share no token with the query concepts (lexical misses), but its governsEmbedding
+  //     points along the query direction (cosine 1.0 >= threshold) → embedding-activated. Because
+  //     precedence is lexical > embedding > standing, a source of "embedding" proves the embedding path
+  //     fired AND that lexical did not.
+  const eStore = new InMemoryVectorStore();
+  const eGraph = new MemoryGraph();
+  const c3 = mem("C3", "I have a severe nut allergy.", [0, 0, 0, 1], [], "state", ["desserts", "sweets"], 0.5);
+  c3.governsEmbedding = [1, 0, 0, 0]; // == query direction under StubEmbedder
+  const e1b = mem("E1b", "We are planning the party menu.", [0.95, 0.31, 0, 0], ["party", "menu"]);
+  for (const m of [c3, e1b]) {
+    eStore.upsert(m);
+    eGraph.link(m.id, m.entities);
+    if (isConstraint(m)) eGraph.link(m.id, m.governs ?? []);
+  }
+  const embRes = await retrieve(
+    new StubEmbedder([1, 0, 0, 0]),
+    eStore,
+    "What snacks should we buy?",
+    now,
+    { ...baseOpts, useRerank: false, useGraph: false, useConstraints: true },
+    undefined,
+    eGraph
+  );
+  const embSrc = embRes.constraintSources.find((c) => c.id === "C3")?.source;
+  const embInCtx = embRes.selected.some((s) => s.memory.id === "C3");
+  const embOk = embSrc === "embedding" && embInCtx;
+  console.log(`(f) Concept-embedding activation: C3 source="${embSrc}" (want embedding), in context? ${embInCtx ? "✓" : "✗"}  ${embOk ? "✓" : "✗"}`);
+
+  const pass = !inSimilarity && inActivation && inWired && labelled && sourcesCorrect && ciDeterministic && embOk;
   console.log(`
 ${pass ? "✓ PASS" : "✗ FAIL"}: associative activation surfaced (and injected+labelled) a constraint that similarity search missed, with falsifiable source telemetry.
 `);

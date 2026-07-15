@@ -42,6 +42,10 @@ export interface RetrieveOptions {
   weights: ScoringWeights;
 }
 
+/** Wave 2: cosine threshold for concept-embedding constraint activation (query vec vs a
+ *  constraint's governs-tag embedding). Uncalibrated default; tune via a sweep. Env-overridable. */
+const EMBED_ACTIVATION_THRESHOLD = Number(process.env.ACA_EMBED_THRESHOLD ?? 0.6);
+
 /** How many top vector hits to seed graph expansion from. */
 const GRAPH_SEED_COUNT = 5;
 /** Cap on graph-expanded memories added to the candidate pool. */
@@ -178,10 +182,34 @@ export async function retrieve(
     const episodicEntities = ranked.slice(0, 8).flatMap(s => s.memory.entities);
     const seeds = [...new Set([...queryConcepts(query), ...episodicEntities])];
     const { activated, standing, sources } = activateConstraints(store, graph, seeds, { standingLimit: 3 });
-    let constraints = [...activated, ...standing];
+
+    // Wave 2: concept-embedding activation. Exact-string governs matching misses the cue-trigger
+    // disconnect (F17: lexical path fires ~15%). Bridge it densely — match the query embedding
+    // against each constraint's governs embedding (embedded at ingest, so no recall-time embed call).
+    // ADDITIVE: the standing safety net is preserved (removing it on activation risks the proven
+    // value win; see the adversarial review). Source precedence: lexical > embedding > standing.
+    const srcMap = new Map<string, 'lexical' | 'standing' | 'embedding'>(sources);
+    const embActivated: Memory[] = [];
+    for (const m of allMems) {
+      if (!isConstraint(m) || !m.governsEmbedding?.length) continue;
+      if (srcMap.get(m.id) === 'lexical') continue;
+      if (cosine(queryVec, m.governsEmbedding) >= EMBED_ACTIVATION_THRESHOLD) {
+        embActivated.push(m);
+        srcMap.set(m.id, 'embedding');
+      }
+    }
+
+    // Merge lexical + embedding-activated + standing (deduped); order = injection priority.
+    const seenC = new Set<string>();
+    let constraints: Memory[] = [];
+    for (const m of [...activated, ...embActivated, ...standing]) {
+      if (seenC.has(m.id)) continue;
+      seenC.add(m.id);
+      constraints.push(m);
+    }
     // Telemetry BEFORE the gate/budget filter, so an activated-but-dropped constraint is still
     // reported with its true source (falsifiable-metric requirement).
-    constraintSources = constraints.map((mem) => ({ id: mem.id, source: sources.get(mem.id) ?? 'standing' }));
+    constraintSources = constraints.map((mem) => ({ id: mem.id, source: srcMap.get(mem.id) ?? 'standing' }));
     const constraintBudget = Math.round(opts.tokenBudget * 0.3);
 
     if (opts.staleGate) {
