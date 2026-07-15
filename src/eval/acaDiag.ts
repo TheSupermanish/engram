@@ -24,16 +24,20 @@ async function main() {
     const agent = new MemoryAgent(provider, { clock: () => clock });
     await agent.remember(c.cue_dialogue, {});
     const constraints = agent.allMemories().filter(isConstraint);
-    const [qVec] = await provider.embed([c.trigger_query]);
+    const concepts = queryConcepts(c.trigger_query);
+    const [qVec] = await provider.embed([c.trigger_query]);          // full trigger sentence
+    const [cVec] = await provider.embed([concepts.join(", ")]);      // concept-focused
     console.log(`\n=== ${c.relation_type} ===`);
     console.log(`TRIGGER: ${c.trigger_query}`);
-    console.log(`query concepts: [${queryConcepts(c.trigger_query).join(", ")}]`);
+    console.log(`query concepts: [${concepts.join(", ")}]`);
     if (!constraints.length) { console.log("  (no constraints created)"); continue; }
     for (const m of constraints) {
       const hasEmb = !!m.governsEmbedding?.length;
-      const cos = hasEmb && qVec ? cosine(qVec, m.governsEmbedding!) : null;
+      const cosFull = hasEmb && qVec ? cosine(qVec, m.governsEmbedding!) : null;
+      const cosConc = hasEmb && cVec ? cosine(cVec, m.governsEmbedding!) : null;
       console.log(`  [${m.kind}] "${m.text}"`);
-      console.log(`     governs: [${(m.governs ?? []).join(", ")}]  governsEmbedding? ${hasEmb}  cos(query,governs)=${cos === null ? "n/a" : cos.toFixed(3)}  >=0.6? ${cos !== null && cos >= 0.6}`);
+      console.log(`     governs: [${(m.governs ?? []).join(", ")}]`);
+      console.log(`     cos(fullTrigger,governs)=${cosFull === null ? "n/a" : cosFull.toFixed(3)}  cos(concepts,governs)=${cosConc === null ? "n/a" : cosConc.toFixed(3)}  gain=${cosFull !== null && cosConc !== null ? (cosConc - cosFull >= 0 ? "+" : "") + (cosConc - cosFull).toFixed(3) : "n/a"}`);
     }
   }
 }

@@ -182,8 +182,21 @@ export async function retrieve(
   if (opts.useConstraints && graph) {
     // Seed activation with concepts from the query and top-ranked episodic candidates.
     const episodicEntities = ranked.slice(0, 8).flatMap(s => s.memory.entities);
-    const seeds = [...new Set([...queryConcepts(query), ...episodicEntities])];
+    const concepts = queryConcepts(query);
+    const seeds = [...new Set([...concepts, ...episodicEntities])];
     const { activated, standing, sources } = activateConstraints(store, graph, seeds, { standingLimit: 3 });
+
+    // Wave 2b: a CONCEPT-focused query vector for embedding activation. F19 diagnostic showed the
+    // full trigger sentence diluted the query<->governs cosine into 0.35-0.56; embedding just the
+    // query concepts lifts the relevant match ~+0.06-0.14, clearing the threshold. One extra embed
+    // call, only when constraints are engaged.
+    let actVec = queryVec;
+    if (concepts.length) {
+      try {
+        const [cv] = await embedder.embed([concepts.join(", ")]);
+        if (cv) actVec = cv;
+      } catch { /* keep the full-query vector on embed failure */ }
+    }
 
     // Wave 2: concept-embedding activation. Exact-string governs matching misses the cue-trigger
     // disconnect (F17: lexical path fires ~15%). Bridge it densely — match the query embedding
@@ -195,7 +208,7 @@ export async function retrieve(
     for (const m of allMems) {
       if (!isConstraint(m) || !m.governsEmbedding?.length) continue;
       if (srcMap.get(m.id) === 'lexical') continue;
-      if (cosine(queryVec, m.governsEmbedding) >= EMBED_ACTIVATION_THRESHOLD) {
+      if (cosine(actVec, m.governsEmbedding) >= EMBED_ACTIVATION_THRESHOLD) {
         embActivated.push(m);
         srcMap.set(m.id, 'embedding');
       }

@@ -40,9 +40,17 @@ Rules:
   - "goal": A user's stated goal (e.g., "I want to learn piano").
   - "value": A core value or principle (e.g., "Honesty is important to me").
   - "preference": A user's preference (e.g., "I prefer coffee over tea").
-- ONLY for constraints (state, goal, value, preference), add a "governs" field: an array of 3-6
-  lowercase concept tags defining when the constraint applies (e.g., a preference for coffee
-  governs ["drinks", "beverages", "cafe"]). Episodic memories should omit "governs".
+- ONLY for constraints (state, goal, value, preference), add a "governs" field: an array of 5-8
+  lowercase concept tags naming the SITUATIONS/TOPICS that should bring this constraint to mind.
+  Think about what the user might later SAY or ASK that this constraint should influence, and cover
+  that trigger vocabulary BROADLY — include synonyms, related activities, and the everyday words a
+  person would use, not just narrow domain jargon. Examples:
+    - preference for coffee -> ["drinks", "beverages", "cafe", "morning", "ordering", "caffeine"]
+    - values confronting injustice head-on -> ["conflict", "confrontation", "standing up", "unfair",
+      "disputes", "avoidance", "speaking up", "boundaries"]
+    - goal to save vacation days for one big trip -> ["travel", "vacation", "time off", "weekend",
+      "trips", "leisure", "planning", "getaway"]
+  Episodic memories should omit "governs".
 - One memory object per atomic fact. Keep "text" a single self-contained sentence.
 - PRESERVE CONCRETE SPECIFICS verbatim: numbers, durations, dates, names, places, titles,
   degrees, amounts (e.g. "45 minutes", "Business Administration", "every 90 days"). These are
