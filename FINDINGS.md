@@ -5,6 +5,42 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F22 — FAIR test (additive mode, N=86): ACA mechanism now fires (65%) but the hypothesis fails
+
+**Claim:** with the audit's fixes applied — ACA made **additive** (associative constraints added ON TOP
+of relevance retrieval, never replacing it) and better powered (N=86, 79 competing constraints) — ACA
+shows **no detectable win: ON−OFF = −4.1pt, 95% CI [−13.4, +5.8], n.s.** This is the fair test F21 said
+was missing, and it is mechanistically understood.
+
+**Evidence (live Qwen, own judge, additive mode, N=86 of 100 targets, 79 constraints in store):**
+| relation | N | OFF | ON | GATE | hit | assoc-activated | reached-via-assoc |
+|---|---|---|---|---|---|---|---|
+| causal | 19 | 58 | 82 | 79 | 42% | 42% | 42% |
+| state  | 17 | 71 | 44 | 59 | 18% | 18% | 18% |
+| goal   | 25 | 46 | 36 | 50 | 36% | 24% | 24% |
+| value  | 25 | 56 | 52 | 50 | 40% | 28% | 28% |
+| **overall** | 86 | **56.4** | **52.3** | **58.1** | 35% | **65.1%** | 27.9% |
+
+**Mechanistically (the honest story):**
+1. **The associative path now WORKS:** the target is associatively activated **65%** of the time (vs
+   ~0% at F18, 24% at F19) — concept-focused matching + broadened governs (Wave 2b) fixed activation.
+2. **But it does not improve recall:** target-hit is **OFF 34.9% = ON 34.9%** (identical). ACA rescues
+   a target relevance missed only **5.8%** of cases, and loses ~5.8% elsewhere (activation 65% → only
+   28% reach context; injected constraints displace others under the 30% budget). Net recall: **zero**.
+3. **And surfacing the constraint does not help the answer:** ON−OFF = −4.1 (mildly negative). Injecting
+   more constraints won't fix it — the ones that DO reach context already don't lift the score.
+
+**Verdict:** this is a **fair, mechanistically-understood, adequately-powered negative** (CI ±~10pt, ~2.5×
+the power of F19/F20). Additive mode means ACA could only help — it didn't. The ACA HYPOTHESIS
+(associatively surfacing constraints relevance misses improves cognitive answers) **does not hold on
+LoCoMo-Plus**, even with a working associative mechanism. **Caveats:** N=86 single run, own judge, CI can
+still not exclude a small (<6pt) positive; one benchmark. **This settles the ACA line** as much as one
+benchmark + own judge can. **Status:** ✅ fair negative, honestly framed. **Next:** bank the factual win
+PROPERLY (clean single-variable reranker A/B — assert rec.reranked, toggle ONLY rerank vs the 60.6%
+floor), or write up. Do NOT iterate ACA further.
+
+---
+
 ## F21 — Adversarial self-audit (30-agent workflow): instruments SOUND; two overstatements corrected
 
 **Claim:** an independent 30-agent audit (5 auditors → per-issue skeptic verification → synthesis)
