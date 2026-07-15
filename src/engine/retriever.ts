@@ -43,8 +43,10 @@ export interface RetrieveOptions {
 }
 
 /** Wave 2: cosine threshold for concept-embedding constraint activation (query vec vs a
- *  constraint's governs-tag embedding). Uncalibrated default; tune via a sweep. Env-overridable. */
-const EMBED_ACTIVATION_THRESHOLD = Number(process.env.ACA_EMBED_THRESHOLD ?? 0.6);
+ *  constraint's governs-tag embedding). Provisional 0.5 per F18: the diagnostic (acaDiag.ts) found
+ *  RELEVANT query↔governs cosines cluster at 0.54–0.56, so the original 0.6 fired 0% of the time.
+ *  Still uncalibrated for precision — needs an interference-scale sweep. Env-overridable. */
+const EMBED_ACTIVATION_THRESHOLD = Number(process.env.ACA_EMBED_THRESHOLD ?? 0.5);
 
 /** How many top vector hits to seed graph expansion from. */
 const GRAPH_SEED_COUNT = 5;

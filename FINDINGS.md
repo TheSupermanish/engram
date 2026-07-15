@@ -5,6 +5,45 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F18 — Wave 2 concept-embedding activation fires 0% (threshold + isolated-mode both wrong)
+
+**Claim:** Wave 2 (concept-embedding constraint activation) does **not** fire at scale, and — more
+importantly — the isolated LoCoMo-Plus setting is **structurally unable** to demonstrate ACA's value.
+Both are diagnosed with real numbers, not assumed.
+
+**Evidence — the N=200 run (live Qwen, own judge, `LP_PER_TYPE=50`, 0 skipped):**
+| relation | N | OFF | ON | GATE | created | assoc-hit | lex | embed | standing |
+|---|---|---|---|---|---|---|---|---|---|
+| causal | 50 | 98.0 | 98.0 | 99.0 | 68% | 10% | 10% | 0% | 58% |
+| state  | 50 | 93.0 | 92.0 | 94.0 | 76% | 0% | 0% | 0% | 76% |
+| goal   | 50 | 84.0 | 83.0 | 84.0 | 100% | 0% | 0% | 0% | 100% |
+| value  | 50 | 85.0 | 88.0 | 89.0 | 98% | 0% | 0% | 0% | 98% |
+| **overall** | 200 | **90.0** | **90.3** | **91.5** | 85% | **2.5%** | 3% | **0%** | 83% |
+
+ACA ON−OFF = **+0.3pt [−1.8, +2.3] n.s.**; embedding activation fired on **0%** of cases.
+
+**Root cause (diagnosed, `src/eval/acaDiag.ts`, 4 cases):** `governsEmbedding` IS set at ingest
+(works). But the query↔governs cosine for the *relevant* constraint is **0.54 (causal), 0.56 (goal),
+0.45 (state), 0.35 (value)** — all **below the 0.6 threshold**, so the path never fires. The
+full-trigger-sentence vs short-governs-tags signal is compressed into a narrow 0.35–0.56 band; and the
+`value` governs (`injustice, conflict, workplace, ethics`) are too domain-specific to match a
+neighbour-noise trigger even though the value applies (governs-quality ceiling, as the review warned).
+
+**The strategic finding:** OFF **90.0** ≈ ON **90.3**, with standing-hit **76–100%**. In isolated mode
+the store holds ~1 constraint, so the standing safety net already surfaces it and there is **no
+selection problem** for the associative path to solve. So isolated LoCoMo-Plus cannot show ACA's value
+by construction — the associative mechanism only bites under **interference** (many constraints stored,
+must select the right one). The N=40 (F17) "lexical 15%" was small-sample noise; at N=200 it is 3%.
+
+**Action taken:** threshold lowered 0.6 → **0.5** (evidence-based provisional: catches the 0.54/0.56
+clearly-relevant pairs; still rejects the 0.35 weak one) — but NOT re-run in isolated mode, because the
+score cannot move there (OFF≈ON). **Status:** ✅ honest negative + root cause. **Next (the only setting
+that can decide ACA):** an **interference-scale** eval — N constraints in one store, measure whether
+calibrated associative activation beats the standing net at *selecting* the right one. That, plus a
+threshold sweep and better governs extraction, is where ACA is validated or honestly killed.
+
+---
+
 ## F17 — The cognitive metric was unfalsifiable; a strict metric shows ACA's +2.5 does NOT reproduce
 
 **Claim (corrects F16):** the LoCoMo-Plus hit metric could not distinguish a real associative hit from
