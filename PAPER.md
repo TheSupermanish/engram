@@ -166,7 +166,13 @@ comes entirely from the `value` case where the constraint should change the resp
 direct confrontation; OFF fabricates/misapplies). Non-conflicting triggers pass in both arms. N=4 is
 not a result, only a pipeline check.
 
-### 5.5 Cognitive, isolated mode — 40 cases (10/type) — REAL
+### 5.5 Cognitive, isolated mode — 40 cases (10/type) — RETRACTED, see §5.6
+
+> **⚠️ The +2.5 result below was measured with an UNFALSIFIABLE metric and is retracted.** The hit
+> check `some(isConstraint)` was satisfied by the always-on `standing` safety net in both ACA arms, so
+> it could never distinguish a real associative hit from the fallback; and +2.5 < the ~2.6pt judge
+> noise. Superseded by §5.6 (strict metric). Kept for the record only.
+
 Command: `MEMORY_PROVIDER=gemini LP_PER_TYPE=10 npx tsx src/eval/locomoPlus.ts` (Vertex Gemini,
 `gemini-2.5-flash`; own `judgeConstraint`). Run 2026-07-14.
 
@@ -178,20 +184,35 @@ Command: `MEMORY_PROVIDER=gemini LP_PER_TYPE=10 npx tsx src/eval/locomoPlus.ts` 
 | value  | 10 | 80.0%  | 60.0%  | **+20.0** | 100% |
 | **overall** | 40 | **83.8%** | **81.3%** | **+2.5** | 85% |
 
-**Read (honest, mixed):** the aggregate lift is small (+2.5). It is **category-dependent**: ACA
-clearly helps where a constraint must *change* the response (**value +20**), is **neutral** where the
-trigger does not conflict with the constraint (causal/goal flat — a generic reply is already
-"consistent"), and **regresses on state (−10)**. State also has the lowest retrieval-hit (50%),
-so the regression co-occurs with the constraint often not being surfaced at all (extraction
-mis-typing state cues and/or `governs` mismatch) or, when surfaced, the model over-applying an
-only-loosely-relevant state. **Bottleneck = extraction/activation quality, not the injection idea.**
+### 5.6 Cognitive, strict falsifiable metric — 40 cases (10/type) — REAL (supersedes §5.5)
+The §5.5 metric could not tell an associative hit from the standing fallback. The falsifiable metric
+(a) asserts the SPECIFIC created constraint id is recalled, (b) reports the activation SOURCE
+(`lexical` = the ACA associative edge fired vs `standing` = safety-net fallback), computed from the RAW
+pre-dedup lexical set, and (c) puts a seeded bootstrap 95% CI on the paired per-case delta.
+Command: `LP_PER_TYPE=10 npx tsx src/eval/locomoPlus.ts` (live Qwen — `qwen-plus`/`qwen3-max`/`qwen-max`
+failover, the submission stack; own `judgeConstraint`). Run 2026-07-15. N=40, 0 skipped.
 
-**Critical caveat — absolute numbers are NOT paper-comparable and are optimistic.** 80%+ here vs the
-paper's 15–26% is because the isolated setting is trivial: exactly one relevant constraint stored, no
-long-context interference, and many triggers are non-conflicting so both arms pass. This measures the
-*answer-side value of applying a surfaced constraint* (a lower bound concentrated on conflicting
-cases), NOT selective retrieval under interference (that needs the concept-embedding fix, §6) and NOT
-the paper's judge. Treat +2.5 overall / +20 value / −10 state as **directional** at N=10 per cell.
+| relation | N | OFF | ON | GATE | created | lexical-hit | standing | none |
+|---|---|---|---|---|---|---|---|---|
+| causal | 10 | 100.0 | 100.0 | 100.0 | 80% | 10% | 70% | 20% |
+| state  | 10 | 95.0  | 95.0  | 95.0  | 60% | 20% | 40% | 40% |
+| goal   | 10 | 90.0  | 90.0  | 85.0  | 100% | 30% | 70% | 0% |
+| value  | 10 | 85.0  | 70.0  | 75.0  | 100% | **0%** | 100% | 0% |
+| **overall** | 40 | **92.5** | **88.8** | **88.8** | 85% | **15%** | 70% | 15% |
+
+**Read (the honest headline):** **ACA ON−OFF = −3.8pt, 95% CI [−8.8, +0.0] — not significant (spans 0).**
+The associative path fires on only **15%** of cases (`lexical-hit`); the rest is the standing fallback —
+the exact query-independent behavior ACA was built to eliminate. `value` regresses −15 (surfaced only via
+standing; *applying* it there hurts). `created%` exposes a **write-path** gap (causal 80%, state 60%: some
+cues produce no constraint at all — `causal` is not a valid `Memory.kind`). So the +2.5 does not survive
+contact with a metric that can actually be wrong.
+
+**Why this is the right result:** it is measured on the **submission stack (Qwen)**, not the Gemini dev
+stack, so it is *more* representative than §5.5, not less. The differentiation (associative activation) is
+real as a mechanism (`test:constraint`, offline) but does not yet fire at scale. §6's concept-embedding
+activation now has a defensible baseline to beat: lift `lexical-hit` above 15% and move the CI off zero.
+**Caveats:** N=10/cell single run; mid-run 429 model-failover adds cross-case variance; own judge (not
+paper-comparable).
 
 ---
 

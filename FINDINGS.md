@@ -5,6 +5,57 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F17 — The cognitive metric was unfalsifiable; a strict metric shows ACA's +2.5 does NOT reproduce
+
+**Claim (corrects F16):** the LoCoMo-Plus hit metric could not distinguish a real associative hit from
+the always-on fallback, so the reported **+2.5** ACA lift was never falsifiable. With a strict metric
+it does **not** reproduce: on the Qwen stack (the submission stack) ACA is **−3.8pt, 95% CI [−8.8,
++0.0] — not significant (spans 0)**, and the associative path fires on only **15%** of cases.
+
+**Root cause (code-verified, multi-agent adversarial review):** `hitOn = recOn.selected.some(isConstraint)`
+(`locomoPlus.ts`) was satisfied by the always-on `standing` safety net (`retriever.ts`, `standingLimit:3`)
+on *every* query, in both ON and OFF arms — so no run could tell "the associative edge fired and helped"
+from "the fallback supplied the same constraints." The +2.5 (< the documented ~2.6pt judge noise) was
+therefore indistinguishable from zero by construction.
+
+**Fix shipped (Wave 1, measurement-only, zero retrieval-behavior change):**
+- **Strict per-id hit metric** — capture the specific constraint id the write path created (`remember`'s
+  `touched`) and assert *that* id is recalled (`locomoPlus.ts`).
+- **Activation-source telemetry** — `activateConstraints` returns a `sources` map built from the RAW
+  **pre-dedup** lexical set (`constraints.ts`), so a true lexical hit is visible even when dedup/slice
+  moves the single stored constraint into `standing`; `retriever.ts` reports `constraintSources` pre-gate.
+  Per-case source ∈ {lexical, standing, none} (`lexical` = the ACA associative claim).
+- **Bootstrap 95% CI** on the paired per-case delta (`src/util/stats.ts`, seeded/deterministic) — if the
+  interval spans 0 the lift is noise.
+- **`created%`** — separates a *write-path* miss (no constraint made) from a *read-path* activation miss.
+- **Corrected recall bug** — constraints were categorically dropped from episodic packing even when ACA
+  was OFF (`retriever.ts`); now gated on `useConstraints`, so the default path no longer silently drops
+  constraint-typed memories.
+- **`kind` whitelist** (`extractor.ts`) — `causal` is not a valid `Memory.kind`; it is coerced to
+  episodic and surfaced (not silently mis-typed).
+
+**Evidence (real, live Qwen `qwen-plus`/`qwen3-max`/`qwen-max` failover, own judge, N=40 = 10/type, 0 skipped):**
+| relation | N | OFF | ON | GATE | created | lexical-hit | standing | none |
+|---|---|---|---|---|---|---|---|---|
+| causal | 10 | 100.0 | 100.0 | 100.0 | 80% | 10% | 70% | 20% |
+| state  | 10 | 95.0  | 95.0  | 95.0  | 60% | 20% | 40% | 40% |
+| goal   | 10 | 90.0  | 90.0  | 85.0  | 100% | 30% | 70% | 0% |
+| value  | 10 | 85.0  | 70.0  | 75.0  | 100% | **0%** | 100% | 0% |
+| **overall** | 40 | **92.5** | **88.8** | **88.8** | 85% | **15%** | 70% | 15% |
+
+**ACA ON−OFF = −3.8pt [−8.8, +0.0], n.s.** `value` regresses −15 (surfaced only via standing; *applying*
+it hurts there). `created%` confirms the write-path gap (causal 80%, state 60%: some cues make no
+constraint at all). The offline gate (`test:constraint`) now also asserts `C1=lexical`, `C2=standing`,
+and CI determinism — 6/6 checks pass.
+
+**Status:** ✅ metric now falsifiable, and it immediately falsified the +2.5 headline (on the *submission*
+stack, which is more representative than F16's Gemini run — not less). **Caveats:** N=10/cell single run;
+mid-run 429 model-failover adds cross-case variance; still the repo's own judge. **Next:** Wave 2 —
+concept-embedding activation — now has a real baseline to beat (lexical-hit 15%, CI spanning 0); if it
+doesn't lift lexical-hit and move the CI off zero, it isn't working.
+
+---
+
 ## F16 — Cognitive memory (LoCoMo-Plus): ACA works end-to-end; naive lexical activation is brittle
 
 **Claim:** the real prize is **Level-2 cognitive memory** (state/goal/value/causal constraints), where
@@ -38,7 +89,10 @@ activate by concept **embedding** similarity (embed governs at ingest, embed tri
 recall, cosine-match) or an LLM trigger-concept expansion — future work.
 
 **Status:** ✅ mechanism validated offline + isolated; ⏳ interference-scale needs the concept-semantic
-fix. **Caveats:** own Gemini judge (internal before/after, not paper-comparable); isolated mode is
+fix. **⚠️ SUPERSEDED IN PART BY F17:** the +2.5 headline below was measured with an unfalsifiable
+metric (the `standing` fallback satisfied the hit check in both arms) and does NOT reproduce under the
+strict metric (−3.8pt, CI spans 0; associative path fires 15%). Treat the mechanism as validated but
+the +2.5 lift as retracted. **Caveats:** own Gemini judge (internal before/after, not paper-comparable); isolated mode is
 optimistic vs the paper's long-context setting; non-conflicting triggers pass in both arms so the lift
 is a lower bound. Full writeup in **PAPER.md**. Built via Gemini CLI (Vertex, gemini-2.5-pro),
 hardened by review (caught: associative path not firing, judge "incorrect"→correct substring bug, two

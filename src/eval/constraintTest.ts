@@ -4,6 +4,7 @@ import { InMemoryVectorStore } from "../store/vectorStore.js";
 import { MemoryGraph } from "../engine/graph.js";
 import { retrieve, formatForContext } from "../engine/retriever.js";
 import { activateConstraints } from "../engine/constraints.js";
+import { bootstrapCI } from "../util/stats.js";
 import { DEFAULT_WEIGHTS, type Memory } from "../types.js";
 
 /** Returns a fixed 4-d vector for the query; memory embeddings are set directly. */
@@ -74,6 +75,19 @@ async function main() {
   const inStanding = activationResult.standing.some((m) => m.id === constraint.id);
   const inActivation = inActivated; // require the true associative path, not the standing fallback
 
+  // Falsifiable-metric telemetry: the source map (built from the RAW pre-dedup lexical set) must
+  // label C1 as 'lexical' (reached via the food/dining concept edges) and the irrelevant standing
+  // constraint C2 as 'standing'. This is the exact signal the eval uses to tell a real associative
+  // hit from the always-on safety net, so it must hold in the deterministic offline case.
+  const srcC1 = activationResult.sources.get("C1");
+  const srcC2 = activationResult.sources.get("C2");
+  const sourcesCorrect = srcC1 === "lexical" && srcC2 === "standing";
+
+  // Determinism of the bootstrap CI helper (same input + seed => identical interval).
+  const ciA = bootstrapCI([1, 1, 0, 1, 0, 1]);
+  const ciB = bootstrapCI([1, 1, 0, 1, 0, 1]);
+  const ciDeterministic = ciA.lo === ciB.lo && ciA.hi === ciB.hi && ciA.mean === ciB.mean;
+
   console.log(`
 Query: ${query}`);
   console.log(`Constraint: "${constraint.text}" (orthogonal embedding)
@@ -97,9 +111,13 @@ Query: ${query}`);
 (c) Through recall/retrieve (useConstraints:true): constraint in context? ${inWired ? "✓ YES" : "✗ no"}  labelled [VALUE]? ${labelled ? "✓" : "✗"}  (injected=${wired.constraintsInjected})`);
   console.log(`   -> context:\n${ctx.split("\n").map((l) => "      " + l).join("\n")}`);
 
-  const pass = !inSimilarity && inActivation && inWired && labelled;
   console.log(`
-${pass ? "✓ PASS" : "✗ FAIL"}: associative activation surfaced (and injected+labelled) a constraint that similarity search missed.
+(d) Activation-source telemetry: C1="${srcC1}" (want lexical)  C2="${srcC2}" (want standing)  ${sourcesCorrect ? "✓" : "✗"}`);
+  console.log(`(e) Bootstrap CI determinism: ${ciDeterministic ? "✓" : "✗"} (${ciA.mean.toFixed(3)} [${ciA.lo.toFixed(3)}, ${ciA.hi.toFixed(3)}])`);
+
+  const pass = !inSimilarity && inActivation && inWired && labelled && sourcesCorrect && ciDeterministic;
+  console.log(`
+${pass ? "✓ PASS" : "✗ FAIL"}: associative activation surfaced (and injected+labelled) a constraint that similarity search missed, with falsifiable source telemetry.
 `);
 
   process.exit(pass ? 0 : 1);
