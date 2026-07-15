@@ -258,12 +258,14 @@ export async function retrieve(
   const alreadyInjectedIds = new Set(constraintsToInject.map(c => c.memory.id));
 
   for (const sm of ranked) {
-    // Don't re-add an already-injected constraint. When ACA is ON, also keep every OTHER constraint
-    // out of episodic packing (the constraint path owns them). When ACA is OFF, constraints must
-    // fall through to episodic packing — otherwise constraint-typed memories (which the real
-    // extractor produces for ordinary preferences/state) would be silently dropped from recall
-    // entirely, i.e. recall nothing on the default product path.
-    if (alreadyInjectedIds.has(sm.memory.id) || (opts.useConstraints && isConstraint(sm.memory))) continue;
+    // ADDITIVE mode (F21 fix). Skip ONLY a constraint already injected via the associative path.
+    // Every other memory — including constraints the associative path did NOT activate — competes
+    // for the remaining budget by RELEVANCE, exactly as in the OFF arm. So ACA strictly ADDS
+    // associatively-surfaced constraints on top of relevance retrieval instead of REPLACING it. The
+    // prior replace-mode (`|| (useConstraints && isConstraint)`) dropped a relevance-retrievable
+    // constraint whenever the associative path missed it (~78% of the time), which structurally
+    // handicapped the ON arm and made the interference test unfair to ACA. See FINDINGS F21.
+    if (alreadyInjectedIds.has(sm.memory.id)) continue;
     const cost = estimateTokens(sm.memory.text);
     if (episodicTokensUsed + cost > remainingBudget) continue;
     episodicSelected.push(sm);

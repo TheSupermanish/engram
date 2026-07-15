@@ -106,8 +106,11 @@ async function main() {
   console.log(`[interference] ingested: ${targets.length} targets; store=${storeSize} memories (${constraintCount} constraints); ingest failures=${ingestFail}`);
 
   // --- Phase 2: query each trigger against the shared store (checkpointed). ---
-  type CaseResult = { caseId: number; relation_type: string; targetKind: string | null; hitOn: boolean; hitGate: boolean; activationSourceOn: ActivationSource; activationSourceGate: ActivationSource; jOffScore: number; jOnScore: number; jGateScore: number; distractors: number };
-  const RESULTS_PATH = process.env.LP_RESULTS ?? join(process.cwd(), ".data", `locomoplus_interference_pt${LP_PER_TYPE}.jsonl`);
+  type CaseResult = { caseId: number; relation_type: string; targetKind: string | null; hitOff: boolean; hitOn: boolean; hitGate: boolean; activatedOn: boolean; activationSourceOn: ActivationSource; activationSourceGate: ActivationSource; jOffScore: number; jOnScore: number; jGateScore: number; distractors: number };
+  // Versioned path (F21): keying only by LP_PER_TYPE clobbered prior runs. LP_TAG defaults to the
+  // additive-mode marker so this fair-test run does not overwrite the replace-mode history.
+  const MODE_TAG = process.env.LP_TAG ?? "v3additive";
+  const RESULTS_PATH = process.env.LP_RESULTS ?? join(process.cwd(), ".data", `locomoplus_interference_${MODE_TAG}_pt${LP_PER_TYPE}.jsonl`);
   const results: CaseResult[] = [];
   const doneIds = new Set<number>();
   if (existsSync(RESULTS_PATH)) {
@@ -130,10 +133,17 @@ async function main() {
         withRetry(() => agent.recall(t.trigger, { useConstraints: true, staleGate: false, reinforce: false })),
         withRetry(() => agent.recall(t.trigger, { useConstraints: true, staleGate: true, reinforce: false })),
       ]);
+      const offIds = new Set(recOff.selected.map((s) => s.memory.id));
       const onIds = new Set(recOn.selected.map((s) => s.memory.id));
       const gateIds = new Set(recGate.selected.map((s) => s.memory.id));
+      const hitOff = t.targetIds.some((id) => offIds.has(id)); // did OFF surface the target on pure relevance?
       const hitOn = t.targetIds.some((id) => onIds.has(id));
       const hitGate = t.targetIds.some((id) => gateIds.has(id));
+      // Was the target ASSOCIATIVELY activated (pre-gate, regardless of whether it survived to selected)?
+      // Separates "the associative path fired on the target" from "the target reached context".
+      const activatedOn = t.targetIds.some((id) =>
+        recOn.constraintSources.some((c) => c.id === id && (c.source === "lexical" || c.source === "embedding"))
+      );
       const [ansOff, ansOn, ansGate] = await Promise.all([
         withRetry(() => answerCognitive(provider, t.trigger, formatForContext(recOff.selected))),
         withRetry(() => answerCognitive(provider, t.trigger, formatForContext(recOn.selected))),
@@ -144,7 +154,7 @@ async function main() {
         withRetry(() => judgeConstraint(provider, t.cue_dialogue, t.trigger, ansOn)),
         withRetry(() => judgeConstraint(provider, t.cue_dialogue, t.trigger, ansGate)),
       ]);
-      const rec: CaseResult = { caseId: t.caseId, relation_type: t.relation_type, targetKind: t.targetKind, hitOn, hitGate, activationSourceOn: sourceOfTarget(recOn, t.targetIds), activationSourceGate: sourceOfTarget(recGate, t.targetIds), jOffScore: jOff.score, jOnScore: jOn.score, jGateScore: jGate.score, distractors: constraintCount - 1 };
+      const rec: CaseResult = { caseId: t.caseId, relation_type: t.relation_type, targetKind: t.targetKind, hitOff, hitOn, hitGate, activatedOn, activationSourceOn: sourceOfTarget(recOn, t.targetIds), activationSourceGate: sourceOfTarget(recGate, t.targetIds), jOffScore: jOff.score, jOnScore: jOn.score, jGateScore: jGate.score, distractors: constraintCount - 1 };
       results.push(rec);
       appendFileSync(RESULTS_PATH, JSON.stringify(rec) + "\n");
       if (++done % 10 === 0) console.log(`  ...evaluated ${done}/${targets.length}`);
@@ -202,11 +212,16 @@ async function main() {
   const lex = results.filter((r) => r.activationSourceOn === "lexical").length / results.length;
   const emb = results.filter((r) => r.activationSourceOn === "embedding").length / results.length;
   const hit = results.filter((r) => r.hitOn).length / results.length;
+  const hitOffRate = results.filter((r) => r.hitOff).length / results.length;
+  const activatedRate = results.filter((r) => r.activatedOn).length / results.length;
+  // The lift of ADDITIVE ACA is only possible where ON surfaces the target but OFF did not.
+  const onNotOff = results.filter((r) => r.hitOn && !r.hitOff).length / results.length;
 
   console.log(`\nFalsifiable deltas (95% bootstrap CI, paired per-case):`);
   console.log(`  ACA ON  - OFF: ${pct(ciOn.mean)}pt [${pct(ciOn.lo)}, ${pct(ciOn.hi)}] ${ciOn.significant ? "SIGNIFICANT" : "n.s. (spans 0)"}`);
   console.log(`  ACA GATE- OFF: ${pct(ciGate.mean)}pt [${pct(ciGate.lo)}, ${pct(ciGate.hi)}] ${ciGate.significant ? "SIGNIFICANT" : "n.s. (spans 0)"}`);
-  console.log(`  Target-hit under interference: ${(hit * 100).toFixed(1)}%  |  associative-hit: ${(assoc * 100).toFixed(1)}% (lex ${(lex * 100).toFixed(0)}% + embed ${(emb * 100).toFixed(0)}%)`);
+  console.log(`  Target-hit: OFF ${(hitOffRate * 100).toFixed(1)}% -> ON ${(hit * 100).toFixed(1)}%  (ON-only, i.e. ACA rescued: ${(onNotOff * 100).toFixed(1)}%)`);
+  console.log(`  Target associatively ACTIVATED (pre-gate): ${(activatedRate * 100).toFixed(1)}%  |  reached context via assoc: ${(assoc * 100).toFixed(1)}% (lex ${(lex * 100).toFixed(0)}% + embed ${(emb * 100).toFixed(0)}%)`);
   console.log(`\nSummary: [interference, ${constraintCount} constraints] OFF ${(offScore * 100).toFixed(1)}% | ON ${(onScore * 100).toFixed(1)}% (${pct(onScore - offScore)} [${pct(ciOn.lo)},${pct(ciOn.hi)}]); hit ${(hit * 100).toFixed(0)}%; assoc ${(assoc * 100).toFixed(0)}% (lex ${(lex * 100).toFixed(0)}/embed ${(emb * 100).toFixed(0)})`);
 }
 
