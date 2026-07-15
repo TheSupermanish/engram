@@ -5,6 +5,44 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F19 — Interference-scale verdict: ACA fires but is NEUTRAL (+1.5pt, CI spans 0); bottleneck = recall
+
+**Claim:** on the decisive setting — all constraints in ONE store, so the standing net cannot
+brute-force the target and the associative path must SELECT it — ACA is **neutral**: ON−OFF =
+**+1.5pt, 95% CI [−10.6, +15.2], n.s.** The Wave-2 embedding mechanism genuinely fires here (unlike
+isolated mode), but it recalls the correct constraint too rarely to move the aggregate.
+
+**Setup:** `npm run cog:interference` (`src/eval/locomoPlusInterference.ts`), live Qwen, own judge,
+36 constraints co-resident in one store, N=33 targets (7 of 40 cues produced no constraint), 2026-07-15.
+
+| relation | N | OFF | ON | GATE | target-hit | assoc | lex | embed | none |
+|---|---|---|---|---|---|---|---|---|---|
+| causal | 7  | 86 | 64 | 86 | 57% | 43% | 0% | 43% | 43% |
+| state  | 6  | 58 | 67 | 50 | 50% | 50% | 17% | 33% | 50% |
+| goal   | 10 | 20 | 30 | 25 | 20% | 20% | 0% | 20% | 80% |
+| value  | 10 | 30 | 35 | 30 | **0%** | 0% | 0% | 0% | **100%** |
+| **overall** | 33 | **43.9** | **45.5** | **43.9** | **27%** | **24%** | 3% | 21% | — |
+
+**Reading (honest):**
+- **Interference is real:** OFF collapses 90% (isolated, F18) → **44%** here. With 36 competitors the
+  no-ACA arm genuinely cannot surface the right constraint — the selection problem isolated mode lacked.
+- **The mechanism fires:** embedding activation **21%** overall (43% causal) vs **0%** isolated (F18) —
+  the threshold fix + a real selection problem vindicate Wave 2's direction. Lexical is ~dead (3%).
+- **But recall is the wall:** target-hit only **27%**; 73% of targets are never recalled. Failure is
+  concentrated in **goal (20%) and value (0% — never surfaced)**: governs tags too narrow / disconnected
+  for those cues (F18's governs-quality ceiling). Where recall works (causal/state, hit 50–57%), ACA is
+  competitive; where it doesn't, ACA can't help.
+- The N=7 smoke's "ON hurts −21pt" was small-sample noise; at N=33 ON is neutral (+1.5).
+
+**Verdict:** ACA as built does **not** deliver a significant win on its home turf. The bottleneck is
+now clearly **recall of the target constraint** (governs extraction + concept matching for goal/value),
+not injection precision. **Status:** ✅ decisive honest negative — the mechanism works, its recall does
+not yet. **Caveats:** N=33 single run, own judge, wide CI (underpowered), moderate interference (36
+constraints). **Fork:** push recall (better/broader governs extraction, embed query CONCEPTS not the
+full trigger, threshold sweep) OR accept the negative and bank the already-measured factual win (F15).
+
+---
+
 ## F18 — Wave 2 concept-embedding activation fires 0% (threshold + isolated-mode both wrong)
 
 **Claim:** Wave 2 (concept-embedding constraint activation) does **not** fire at scale, and — more
