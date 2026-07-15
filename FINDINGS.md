@@ -5,6 +5,43 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F20 — Recall push (Wave 2b) does not move ACA off neutral; ACA program does not clear the bar
+
+**Claim:** the recall improvements (concept-focused query matching + broadened governs) do **not**
+produce a detectable win under interference. ON−OFF = **−2.7pt [−18.9, +12.2] n.s.** (F19 was +1.5),
+target-hit **22%**, assoc-hit **16%**. Across two honest attempts ACA stays neutral, and `value`
+constraints are **never** surfaced under interference (0% both runs).
+
+**What Wave 2b changed (validated on the diagnostic, `acaDiag.ts`, N=8):** embedding the query
+CONCEPTS instead of the full trigger sentence lifts the relevant query↔governs cosine +0.06–0.14
+(causal .51→.58, state .45→.50, goal .56→.70, value .45→.56); broadened governs (5–8 trigger-shaped
+tags) fixed the value case's tags. On the *isolated* diagnostic, both levers clearly help.
+
+**But the interference run did not improve (N=37, 40 constraints, live Qwen, own judge):**
+| relation | N | OFF | ON | hit | assoc | lex | embed | none |
+|---|---|---|---|---|---|---|---|---|
+| causal | 10 | 80 | 95 | 60% | 40% | 30% | 10% | 60% |
+| state  | 7  | 43 | 14 | 14% | 14% | 0% | 14% | 86% |
+| goal   | 10 | 25 | 40 | 10% | 10% | 10% | 0% | 90% |
+| value  | 10 | 40 | 20 | 0% | 0% | 0% | 0% | 100% |
+| **overall** | 37 | **47.3** | **44.6** | **22%** | **16%** | 11% | 5% | — |
+
+**Honest caveats (this is NOT a clean refutation of the idea):** (1) F19 and F20 are **not
+comparable** — different N (33 vs 37), different ingest survivors under rate-limiting, wide
+overlapping CIs. (2) embed-hit *fell* 21%→5%, opposite the diagnostic's prediction — most likely the
+extra concept-embed call **failed under Qwen 429 and fell back to the full-query vector**, so Wave 2b
+was under-tested; a clean re-run needs healthy quota. (3) N=37 is underpowered (CI ±15pt).
+
+**Robust conclusion (survives the caveats):** across two attempts ACA is **neutral** under interference
+(ON−OFF spans 0 both times), and the hardest categories (`value` 0%, `goal` 10%) are essentially
+unreachable by concept matching over LLM-authored governs tags. The recall bottleneck is **not**
+cheaply fixable by threshold / concept-focus / governs-breadth tweaks. **Decision:** stop iterating the
+ACA mechanism on noisy quota; the defensible contributions are (a) the **falsifiable-metric methodology
++ interference harness** (a real methods result — it caught an unfalsifiable +2.5, see F17) and (b) a
+**documented honest negative**. Pivot to bank the measured factual win (F15) and/or write up.
+
+---
+
 ## F19 — Interference-scale verdict: ACA fires but is NEUTRAL (+1.5pt, CI spans 0); bottleneck = recall
 
 **Claim:** on the decisive setting — all constraints in ONE store, so the standing net cannot
