@@ -34,7 +34,17 @@ export function makeProvider(): { provider: Provider; reranker?: Reranker; name:
       chat: (m, o) => chat.chat(m, o),
       embed: (t) => embed.embed(t),
     };
-    return { provider, reranker: undefined, name: "hybrid(gemini-chat+qwen-embed)" };
+    // Wire the Qwen cross-encoder reranker into the hybrid path (F15: the reranker is worth ~+5.3
+    // on open-domain/overall and had never run in a full-10 headline — every prior hybrid run had
+    // reranker=undefined). Name is unchanged so the cached 10-conv index is reused (no re-ingest).
+    // NOTE: with routing on, the router hardcodes useRerank:true, so rerank is ALWAYS-ON (only graph
+    // expansion / budget widening are selective). Rerank silently degrades to cosine on error, so a
+    // rerank-ON benchmark MUST assert rec.reranked or it can log a cosine-only run as the reranker.
+    const reranker = new QwenReranker({
+      apiKey: process.env.QWEN_API_KEY ?? "",
+      model: process.env.QWEN_RERANK_MODEL ?? "qwen3-rerank",
+    });
+    return { provider, reranker, name: "hybrid(gemini-chat+qwen-embed)" };
   }
 
   // Gemini-on-Vertex — testing provider while Qwen quota recovers. No rerank API, so the

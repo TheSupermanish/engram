@@ -24,7 +24,8 @@
     "mem0:eval": "tsx src/eval/mem0Harness.ts",
     "locomo:eval": "tsx src/eval/locomoHarness.ts",
     "engram:locomo": "tsx src/eval/locomoEngram.ts",
-    "cog:locomoplus": "tsx src/eval/locomoPlus.ts"
+    "cog:locomoplus": "tsx src/eval/locomoPlus.ts",
+    "cog:interference": "tsx src/eval/locomoPlusInterference.ts"
   },
   "keywords": [
     "memory",

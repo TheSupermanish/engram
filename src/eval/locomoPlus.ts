@@ -8,9 +8,29 @@ import { join } from "node:path";
 import { makeProvider } from "../providers/factory.js";
 import { MemoryAgent } from "../engine/memoryAgent.js";
 import { isConstraint } from "../types.js";
-import { formatForContext } from "../engine/retriever.js";
+import { formatForContext, type RetrievalResult } from "../engine/retriever.js";
 import { answerCognitive } from "./answerer.js";
 import { judgeConstraint } from "./cogJudge.js";
+import { bootstrapCI } from "../util/stats.js";
+
+/** Which path surfaced the target constraint into the recalled context. 'lexical' proves the ACA
+ *  associative edge fired; 'standing' means only the importance safety net did; 'none' = the
+ *  target constraint never reached `selected` at all. */
+type ActivationSource = "lexical" | "standing" | "embedding" | "none";
+
+/** Read the target constraint's activation source from a recall result: prefer 'lexical' (the ACA
+ *  claim) over 'standing'; 'none' if no target id reached the injected/selected set. */
+function sourceOfTarget(rec: RetrievalResult, targetIds: string[]): ActivationSource {
+  if (!targetIds.length) return "none";
+  const byId = new Map(rec.constraintSources.map((c) => [c.id, c.source] as const));
+  const selectedIds = new Set(rec.selected.map((s) => s.memory.id));
+  const found = targetIds
+    .filter((id) => selectedIds.has(id))
+    .map((id) => byId.get(id))
+    .filter((s): s is "lexical" | "standing" | "embedding" => !!s);
+  if (!found.length) return "none";
+  return found.includes("lexical") ? "lexical" : found[0]!;
+}
 
 interface LocoMoPlusEntry {
   relation_type: string;
@@ -77,16 +97,29 @@ async function main() {
   type CaseResult = {
     caseId: number;
     relation_type: string;
+    /** Did the SPECIFIC constraint created from this case's cue reach the recalled context?
+     *  (Strict: the old `some(isConstraint)` was satisfied by the always-on standing net on every
+     *  query, so it could not distinguish a real hit from the fallback.) */
     hitOn: boolean;
     hitGate: boolean;
+    /** Did the write-path extractor create ANY constraint for this cue? (Low for causal, which has
+     *  no valid Memory.kind — separates a write-path miss from a read-path activation miss.) */
+    constraintCreated: boolean;
+    /** The kind the extractor assigned the target constraint (or null if none was created). */
+    targetKind: string | null;
+    /** How the target reached context in the ON / GATE arms. 'lexical' = ACA associative edge fired. */
+    activationSourceOn: ActivationSource;
+    activationSourceGate: ActivationSource;
     jOffScore: number;
     jOnScore: number;
     jGateScore: number;
   };
   // Checkpointing: append each case result to a JSONL so a killed run RESUMES instead of losing
   // everything. Re-running the same command (same LP_PER_TYPE) skips already-done cases.
+  // v2 filename: the strict-metric schema is incompatible with the old some(isConstraint) rows, so
+  // never resume an old-schema checkpoint into the new aggregation.
   const RESULTS_PATH =
-    process.env.LP_RESULTS ?? join(process.cwd(), ".data", `locomoplus_results_pt${LP_PER_TYPE}.jsonl`);
+    process.env.LP_RESULTS ?? join(process.cwd(), ".data", `locomoplus_results_v2_pt${LP_PER_TYPE}.jsonl`);
   const results: CaseResult[] = [];
   const doneIds = new Set<number>();
   if (existsSync(RESULTS_PATH)) {
@@ -113,7 +146,14 @@ async function main() {
       const BASE = Date.UTC(2024, 0, 1);
       let clockMs = BASE;
       const agent = new MemoryAgent(provider, { clock: () => clockMs });
-      await withRetry(() => agent.remember(cue_dialogue, { caseId }));
+      const touched = await withRetry(() => agent.remember(cue_dialogue, { caseId }));
+
+      // The SPECIFIC constraint(s) the write path created from this cue. The strict metric asks
+      // whether THIS id is recalled — not whether any constraint (incl. the standing net) is present.
+      const targetConstraints = touched.filter(isConstraint);
+      const targetIds = targetConstraints.map((m) => m.id);
+      const constraintCreated = targetIds.length > 0;
+      const targetKind = targetConstraints[0]?.kind ?? null;
 
       clockMs = BASE + parseTimeGapDays(time_gap) * 86400000;
 
@@ -123,8 +163,12 @@ async function main() {
         withRetry(() => agent.recall(trigger, { useConstraints: true, staleGate: true, reinforce: false })),
       ]);
 
-      const hitOn = recOn.selected.some((s) => isConstraint(s.memory));
-      const hitGate = recGate.selected.some((s) => isConstraint(s.memory));
+      const onIds = new Set(recOn.selected.map((s) => s.memory.id));
+      const gateIds = new Set(recGate.selected.map((s) => s.memory.id));
+      const hitOn = targetIds.some((id) => onIds.has(id));
+      const hitGate = targetIds.some((id) => gateIds.has(id));
+      const activationSourceOn = sourceOfTarget(recOn, targetIds);
+      const activationSourceGate = sourceOfTarget(recGate, targetIds);
 
       const ctxOff = formatForContext(recOff.selected);
       const ctxOn = formatForContext(recOn.selected);
@@ -142,7 +186,11 @@ async function main() {
         withRetry(() => judgeConstraint(provider, cue_dialogue, trigger, ansGate)),
       ]);
       
-      const rec: CaseResult = { caseId, relation_type, hitOn, hitGate, jOffScore: jOff.score, jOnScore: jOn.score, jGateScore: jGate.score };
+      const rec: CaseResult = {
+        caseId, relation_type, hitOn, hitGate, constraintCreated, targetKind,
+        activationSourceOn, activationSourceGate,
+        jOffScore: jOff.score, jOnScore: jOn.score, jGateScore: jGate.score,
+      };
       results.push(rec);
       appendFileSync(RESULTS_PATH, JSON.stringify(rec) + "\n"); // checkpoint immediately
       if (++done % 10 === 0) console.log(`  ...evaluated ${done}/${subset.length}`);
@@ -178,9 +226,10 @@ async function main() {
   const onScore = results.reduce((sum, r) => sum + r.jOnScore, 0) / results.length;
   const gateScore = results.reduce((sum, r) => sum + r.jGateScore, 0) / results.length;
 
-  const byType: Record<string, { n: number; off: number; on: number; gate: number; onHits: number; gateHits: number }> = {};
+  type TypeStats = { n: number; off: number; on: number; gate: number; onHits: number; gateHits: number; created: number; lexical: number; embedding: number; standing: number; none: number };
+  const byType: Record<string, TypeStats> = {};
   for (const r of results) {
-    if (!byType[r.relation_type]) byType[r.relation_type] = { n: 0, off: 0, on: 0, gate: 0, onHits: 0, gateHits: 0 };
+    if (!byType[r.relation_type]) byType[r.relation_type] = { n: 0, off: 0, on: 0, gate: 0, onHits: 0, gateHits: 0, created: 0, lexical: 0, embedding: 0, standing: 0, none: 0 };
     const entry = byType[r.relation_type]!;
     entry.n++;
     entry.off += r.jOffScore;
@@ -188,6 +237,13 @@ async function main() {
     entry.gate += r.jGateScore;
     if (r.hitOn) entry.onHits++;
     if (r.hitGate) entry.gateHits++;
+    if (r.constraintCreated) entry.created++;
+    // Attribute the ON-arm activation source: the ASSOCIATIVE path (lexical exact-string OR Wave-2
+    // embedding) vs the standing safety-net fallback vs none.
+    if (r.activationSourceOn === "lexical") entry.lexical++;
+    else if (r.activationSourceOn === "embedding") entry.embedding++;
+    else if (r.activationSourceOn === "standing") entry.standing++;
+    else entry.none++;
   }
 
   console.log(`\n--- LoCoMo-Plus Results (N=${results.length}) ---`);
@@ -206,16 +262,37 @@ async function main() {
     "ON": `${((stats.on / stats.n) * 100).toFixed(1)}%`,
     "GATE": `${((stats.gate / stats.n) * 100).toFixed(1)}%`,
     "GATE-ON": `${(((stats.gate - stats.on) / stats.n) * 100).toFixed(1)}`,
-    "on-hit": `${((stats.onHits / stats.n) * 100).toFixed(1)}%`,
-    "gate-hit": `${((stats.gateHits / stats.n) * 100).toFixed(1)}%`,
+    "created": `${((stats.created / stats.n) * 100).toFixed(0)}%`,
+    "on-hit": `${((stats.onHits / stats.n) * 100).toFixed(0)}%`,
+    "assoc": `${(((stats.lexical + stats.embedding) / stats.n) * 100).toFixed(0)}%`,
+    "lex": `${((stats.lexical / stats.n) * 100).toFixed(0)}%`,
+    "embed": `${((stats.embedding / stats.n) * 100).toFixed(0)}%`,
+    "standing": `${((stats.standing / stats.n) * 100).toFixed(0)}%`,
+    "none": `${((stats.none / stats.n) * 100).toFixed(0)}%`,
   }));
   console.table(tableData);
 
   const deltaOn = onScore - offScore;
   const deltaGate = gateScore - offScore;
   const stateGateVsOn = byType["state"] ? (byType["state"]!.gate - byType["state"]!.on) / byType["state"]!.n : 0;
-  
-  const summary = `OFF ${(offScore * 100).toFixed(1)}% | ACA ${(onScore*100).toFixed(1)}% (+${(deltaOn*100).toFixed(1)}) | ACA+gate ${(gateScore*100).toFixed(1)}% (+${(deltaGate*100).toFixed(1)}); state gate-vs-on: ${(stateGateVsOn * 100).toFixed(1)} pts`;
+
+  // Falsifiability: the ACA deltas are smaller than documented judge noise (~2.6pt), so a point
+  // estimate means nothing without a CI. If the 95% interval spans 0, the "lift" is noise.
+  const ciOn = bootstrapCI(results.map((r) => r.jOnScore - r.jOffScore));
+  const ciGate = bootstrapCI(results.map((r) => r.jGateScore - r.jOffScore));
+  const pct = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
+  const lexicalOverall = results.filter((r) => r.activationSourceOn === "lexical").length / results.length;
+  const embeddingOverall = results.filter((r) => r.activationSourceOn === "embedding").length / results.length;
+  const assocOverall = lexicalOverall + embeddingOverall;
+
+  console.log(`\nFalsifiable deltas (95% bootstrap CI, paired per-case):`);
+  console.log(`  ACA ON  - OFF: ${pct(ciOn.mean)}pt [${pct(ciOn.lo)}, ${pct(ciOn.hi)}] ${ciOn.significant ? "SIGNIFICANT" : "n.s. (spans 0)"}`);
+  console.log(`  ACA GATE- OFF: ${pct(ciGate.mean)}pt [${pct(ciGate.lo)}, ${pct(ciGate.hi)}] ${ciGate.significant ? "SIGNIFICANT" : "n.s. (spans 0)"}`);
+  console.log(`  Associative activation hit rate: ${(assocOverall * 100).toFixed(1)}% ` +
+    `(lexical ${(lexicalOverall * 100).toFixed(0)}% + embedding ${(embeddingOverall * 100).toFixed(0)}%); ` +
+    `the rest is the standing safety net, not the associative path.`);
+
+  const summary = `OFF ${(offScore * 100).toFixed(1)}% | ACA ${(onScore*100).toFixed(1)}% (${pct(deltaOn)} [${pct(ciOn.lo)},${pct(ciOn.hi)}]) | ACA+gate ${(gateScore*100).toFixed(1)}% (${pct(deltaGate)}); assoc-hit ${(assocOverall*100).toFixed(0)}% (lex ${(lexicalOverall*100).toFixed(0)}%/embed ${(embeddingOverall*100).toFixed(0)}%); state gate-vs-on: ${(stateGateVsOn * 100).toFixed(1)} pts`;
   console.log(`\nSummary: ${summary}`);
 }
 

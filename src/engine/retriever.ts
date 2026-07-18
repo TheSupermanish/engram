@@ -42,6 +42,12 @@ export interface RetrieveOptions {
   weights: ScoringWeights;
 }
 
+/** Wave 2: cosine threshold for concept-embedding constraint activation (query vec vs a
+ *  constraint's governs-tag embedding). Provisional 0.5 per F18: the diagnostic (acaDiag.ts) found
+ *  RELEVANT query↔governs cosines cluster at 0.54–0.56, so the original 0.6 fired 0% of the time.
+ *  Still uncalibrated for precision — needs an interference-scale sweep. Env-overridable. */
+const EMBED_ACTIVATION_THRESHOLD = Number(process.env.ACA_EMBED_THRESHOLD ?? 0.5);
+
 /** How many top vector hits to seed graph expansion from. */
 const GRAPH_SEED_COUNT = 5;
 /** Cap on graph-expanded memories added to the candidate pool. */
@@ -57,6 +63,14 @@ export interface RetrievalResult {
   graphExpanded: number;
   /** How many associatively-activated constraints were injected. */
   constraintsInjected: number;
+  /**
+   * Per-constraint activation source for eval telemetry, reported for the FULL activated+standing
+   * set BEFORE the staleGate/budget filter — so "activated but gated/budgeted out" is
+   * distinguishable from "never activated". 'lexical' = reached via a governs-concept edge;
+   * 'standing' = importance safety net only; 'embedding' = reserved for future concept-embedding
+   * activation (never emitted today). Empty unless useConstraints is on.
+   */
+  constraintSources: { id: string; source: 'lexical' | 'standing' | 'embedding' }[];
 }
 
 const STOPWORDS = new Set([
@@ -84,7 +98,7 @@ export async function retrieve(
 ): Promise<RetrievalResult> {
   const [queryVec] = await embedder.embed([query]);
   if (!queryVec) {
-    return { selected: [], ranked: [], tokensUsed: 0, reranked: false, graphExpanded: 0, constraintsInjected: 0 };
+    return { selected: [], ranked: [], tokensUsed: 0, reranked: false, graphExpanded: 0, constraintsInjected: 0, constraintSources: [] };
   }
 
   let candidates = store.search(queryVec, opts.candidates);
@@ -163,13 +177,54 @@ export async function retrieve(
   let constraintsInjected = 0;
   const constraintsToInject: ScoredMemory[] = [];
   let constraintTokensUsed = 0;
+  let constraintSources: RetrievalResult["constraintSources"] = [];
 
   if (opts.useConstraints && graph) {
     // Seed activation with concepts from the query and top-ranked episodic candidates.
     const episodicEntities = ranked.slice(0, 8).flatMap(s => s.memory.entities);
-    const seeds = [...new Set([...queryConcepts(query), ...episodicEntities])];
-    const { activated, standing } = activateConstraints(store, graph, seeds, { standingLimit: 3 });
-    let constraints = [...activated, ...standing];
+    const concepts = queryConcepts(query);
+    const seeds = [...new Set([...concepts, ...episodicEntities])];
+    const { activated, standing, sources } = activateConstraints(store, graph, seeds, { standingLimit: 3 });
+
+    // Wave 2b: a CONCEPT-focused query vector for embedding activation. F19 diagnostic showed the
+    // full trigger sentence diluted the query<->governs cosine into 0.35-0.56; embedding just the
+    // query concepts lifts the relevant match ~+0.06-0.14, clearing the threshold. One extra embed
+    // call, only when constraints are engaged.
+    let actVec = queryVec;
+    if (concepts.length) {
+      try {
+        const [cv] = await embedder.embed([concepts.join(", ")]);
+        if (cv) actVec = cv;
+      } catch { /* keep the full-query vector on embed failure */ }
+    }
+
+    // Wave 2: concept-embedding activation. Exact-string governs matching misses the cue-trigger
+    // disconnect (F17: lexical path fires ~15%). Bridge it densely — match the query embedding
+    // against each constraint's governs embedding (embedded at ingest, so no recall-time embed call).
+    // ADDITIVE: the standing safety net is preserved (removing it on activation risks the proven
+    // value win; see the adversarial review). Source precedence: lexical > embedding > standing.
+    const srcMap = new Map<string, 'lexical' | 'standing' | 'embedding'>(sources);
+    const embActivated: Memory[] = [];
+    for (const m of allMems) {
+      if (!isConstraint(m) || !m.governsEmbedding?.length) continue;
+      if (srcMap.get(m.id) === 'lexical') continue;
+      if (cosine(actVec, m.governsEmbedding) >= EMBED_ACTIVATION_THRESHOLD) {
+        embActivated.push(m);
+        srcMap.set(m.id, 'embedding');
+      }
+    }
+
+    // Merge lexical + embedding-activated + standing (deduped); order = injection priority.
+    const seenC = new Set<string>();
+    let constraints: Memory[] = [];
+    for (const m of [...activated, ...embActivated, ...standing]) {
+      if (seenC.has(m.id)) continue;
+      seenC.add(m.id);
+      constraints.push(m);
+    }
+    // Telemetry BEFORE the gate/budget filter, so an activated-but-dropped constraint is still
+    // reported with its true source (falsifiable-metric requirement).
+    constraintSources = constraints.map((mem) => ({ id: mem.id, source: srcMap.get(mem.id) ?? 'standing' }));
     const constraintBudget = Math.round(opts.tokenBudget * 0.3);
 
     if (opts.staleGate) {
@@ -203,8 +258,14 @@ export async function retrieve(
   const alreadyInjectedIds = new Set(constraintsToInject.map(c => c.memory.id));
 
   for (const sm of ranked) {
-    // Don't re-add an injected constraint, or any other constraint that wasn't associatively activated.
-    if (alreadyInjectedIds.has(sm.memory.id) || isConstraint(sm.memory)) continue;
+    // ADDITIVE mode (F21 fix). Skip ONLY a constraint already injected via the associative path.
+    // Every other memory — including constraints the associative path did NOT activate — competes
+    // for the remaining budget by RELEVANCE, exactly as in the OFF arm. So ACA strictly ADDS
+    // associatively-surfaced constraints on top of relevance retrieval instead of REPLACING it. The
+    // prior replace-mode (`|| (useConstraints && isConstraint)`) dropped a relevance-retrievable
+    // constraint whenever the associative path missed it (~78% of the time), which structurally
+    // handicapped the ON arm and made the interference test unfair to ACA. See FINDINGS F21.
+    if (alreadyInjectedIds.has(sm.memory.id)) continue;
     const cost = estimateTokens(sm.memory.text);
     if (episodicTokensUsed + cost > remainingBudget) continue;
     episodicSelected.push(sm);
@@ -215,7 +276,7 @@ export async function retrieve(
   const selected = [...constraintsToInject, ...episodicSelected];
   const tokensUsed = constraintTokensUsed + episodicTokensUsed;
 
-  return { selected, ranked, tokensUsed, reranked, graphExpanded, constraintsInjected };
+  return { selected, ranked, tokensUsed, reranked, graphExpanded, constraintsInjected, constraintSources };
 }
 
 /** Format selected memories for injection into the model context. */

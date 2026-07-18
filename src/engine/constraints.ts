@@ -30,6 +30,14 @@ export const STALE_SKIP_THRESHOLD = 0.25;
 export interface ActivationResult {
   activated: Memory[];
   standing: Memory[];
+  /**
+   * Per-constraint activation SOURCE, for falsifiable eval telemetry. Computed from the RAW
+   * pre-dedup lexical set (the `governs`-concept graph edges) so the associative path is
+   * measurable even when the dedup-against-standing / expandLimit slice moves a constraint into
+   * `standing`. 'lexical' = reached via a concept edge (the ACA claim); 'standing' = surfaced only
+   * by the importance safety net. 'lexical' takes precedence when a constraint is both.
+   */
+  sources: Map<string, 'lexical' | 'standing'>;
 }
 
 /**
@@ -61,8 +69,21 @@ export function activateConstraints(
     .slice(0, standingLimit);
 
   // Concept -> constraints that govern that concept (the associative path; no text similarity).
-  const activatedIds = new Set(graph.memoriesForEntities(seeds));
-  const activated = [...activatedIds]
+  // RAW set = every constraint reached by a governs-concept edge, BEFORE any dedup/slice, so the
+  // telemetry can tell "the associative edge fired" from "only the standing fallback supplied it".
+  const lexicalConstraintIds = graph
+    .memoriesForEntities(seeds)
+    .filter((id) => {
+      const m = store.get(id);
+      return !!m && isConstraint(m);
+    });
+
+  // Source map: lexical wins over standing when a constraint is reachable by both.
+  const sources = new Map<string, 'lexical' | 'standing'>();
+  for (const id of lexicalConstraintIds) sources.set(id, 'lexical');
+  for (const m of standing) if (!sources.has(m.id)) sources.set(m.id, 'standing');
+
+  const activated = lexicalConstraintIds
     .map((id) => store.get(id))
     .filter((m): m is Memory => !!m && isConstraint(m))
     .slice(0, expandLimit);
@@ -71,5 +92,5 @@ export function activateConstraints(
   const standingIds = new Set(standing.map((m) => m.id));
   const uniqueActivated = activated.filter((m) => !standingIds.has(m.id));
 
-  return { activated: uniqueActivated, standing };
+  return { activated: uniqueActivated, standing, sources };
 }

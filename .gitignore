@@ -7,3 +7,10 @@ dist/
 *.log
 .data/
 .gstack/
+
+# macOS
+.DS_Store
+
+# Local archives / large media
+*.zip
+video/

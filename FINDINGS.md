@@ -5,6 +5,259 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F22 — FAIR test (additive mode, N=86): ACA mechanism now fires (65%) but the hypothesis fails
+
+**Claim:** with the audit's fixes applied — ACA made **additive** (associative constraints added ON TOP
+of relevance retrieval, never replacing it) and better powered (N=86, 79 competing constraints) — ACA
+shows **no detectable win: ON−OFF = −4.1pt, 95% CI [−13.4, +5.8], n.s.** This is the fair test F21 said
+was missing, and it is mechanistically understood.
+
+**Evidence (live Qwen, own judge, additive mode, N=86 of 100 targets, 79 constraints in store):**
+| relation | N | OFF | ON | GATE | hit | assoc-activated | reached-via-assoc |
+|---|---|---|---|---|---|---|---|
+| causal | 19 | 58 | 82 | 79 | 42% | 42% | 42% |
+| state  | 17 | 71 | 44 | 59 | 18% | 18% | 18% |
+| goal   | 25 | 46 | 36 | 50 | 36% | 24% | 24% |
+| value  | 25 | 56 | 52 | 50 | 40% | 28% | 28% |
+| **overall** | 86 | **56.4** | **52.3** | **58.1** | 35% | **65.1%** | 27.9% |
+
+**Mechanistically (the honest story):**
+1. **The associative path now WORKS:** the target is associatively activated **65%** of the time (vs
+   ~0% at F18, 24% at F19) — concept-focused matching + broadened governs (Wave 2b) fixed activation.
+2. **But it does not improve recall:** target-hit is **OFF 34.9% = ON 34.9%** (identical). ACA rescues
+   a target relevance missed only **5.8%** of cases, and loses ~5.8% elsewhere (activation 65% → only
+   28% reach context; injected constraints displace others under the 30% budget). Net recall: **zero**.
+3. **And surfacing the constraint does not help the answer:** ON−OFF = −4.1 (mildly negative). Injecting
+   more constraints won't fix it — the ones that DO reach context already don't lift the score.
+
+**Verdict:** this is a **fair, mechanistically-understood, adequately-powered negative** (CI ±~10pt, ~2.5×
+the power of F19/F20). Additive mode means ACA could only help — it didn't. The ACA HYPOTHESIS
+(associatively surfacing constraints relevance misses improves cognitive answers) **does not hold on
+LoCoMo-Plus**, even with a working associative mechanism. **Caveats:** N=86 single run, own judge, CI can
+still not exclude a small (<6pt) positive; one benchmark. **This settles the ACA line** as much as one
+benchmark + own judge can. **Status:** ✅ fair negative, honestly framed. **Next:** bank the factual win
+PROPERLY (clean single-variable reranker A/B — assert rec.reranked, toggle ONLY rerank vs the 60.6%
+floor), or write up. Do NOT iterate ACA further.
+
+---
+
+## F21 — Adversarial self-audit (30-agent workflow): instruments SOUND; two overstatements corrected
+
+**Claim:** an independent 30-agent audit (5 auditors → per-issue skeptic verification → synthesis)
+re-derived every headline from the raw data and read the instrument code. Verdict: **the instruments
+do not lie** — but the session **overstated its conclusions in two places**, now corrected.
+
+**Validated (SOLID):** `bootstrapCI` is statistically correct (seeded, symmetric percentile indices,
+correct significance = CI excludes 0) with **no bias up or down**; F17 (−3.8 [−8.8,0]), F18 (+0.3),
+F20 (−2.7) all **reproduce from the JSONL to the decimal**; the +2.5 retraction is justified; the
+OFF-collapse 90→44 is a **real** distractor effect, not a starved-OFF artifact (the negative delta has
+OFF scoring *higher*); recall arms are isolated (`reinforce:false`). No instrument bug makes ACA look
+worse than it is.
+
+**Corrected (was overstated / invalid):**
+1. **"ACA neutral" → "no detectable win, underpowered."** N=33–37, CIs ±13–15pt, ~6% power to detect
+   the old +2.5. Absence of evidence, not evidence of absence. (F19/F20 banners fixed.)
+2. **The interference test is UNFAIR to ACA.** `retriever.ts:266` makes ON *replace* relevance-ranked
+   constraint retrieval with associative-only+standing, so an associative miss (~78%) *drops* a target
+   OFF would surface on relevance. Never measured the ADDITIVE lift. ACA is **untested fairly**.
+3. **F15 "+5.3 = reranker" RETRACTED** — confounded by a simultaneous 4-way swap (chat+embed+judge+
+   rerank). (F15 banner fixed.) The "banked factual win" was therefore built on a bad number.
+
+**Real bugs to fix before any further verdict (prioritized):**
+- **[high]** `retriever.ts:266` replace-vs-augment — add an **additive-mode arm** (relevance packing
+  PLUS associative boost) so associative LIFT can actually be isolated. This is the fair ACA test.
+- **[med]** Instrument `rec.reranked` + fail-loud on rerank error (`retriever.ts:159-162` silently
+  degrades to cosine) before the clean reranker A/B; add `hitOff` to the interference harness; version
+  output paths (F19 data was clobbered by F20; keyed only by `LP_PER_TYPE`).
+- **[low]** `sourceOfTarget` precedence tie-break + gated-out→'none' (undercounts associative firing);
+  ingest integrity assert; F17 root-cause phrasing conflates hit-metric bug with judge-noise argument.
+
+**Status:** ✅ instruments trustworthy; record corrected. **The honest position:** neither "ACA is
+dead" nor "the factual win is banked" holds — **both are open.** Next real experiments: (a) the
+additive-mode fair ACA test (adequately powered), and/or (b) the clean single-variable reranker A/B.
+
+---
+
+## F20 — Recall push (Wave 2b): no DETECTABLE win (underpowered + unfair test); ACA remains inconclusive
+
+> **⚠️ CORRECTED after an adversarial self-audit (30-agent workflow).** This finding originally said
+> "ACA neutral / does not clear the bar." That OVERSTATES an underpowered null two ways: (1) at N=37
+> the power to detect even the retracted +2.5pt is ~6% and the CI spans [−18.9,+12.2] — this is *no
+> detectable win*, NOT *evidence of no win*; (2) the harness handicaps ACA by design — when
+> `useConstraints` is ON, `retriever.ts:266` REPLACES relevance-ranked constraint retrieval with
+> associative-only + standing, so on an associative miss (~78%) ON drops a target OFF would surface on
+> plain relevance. So this measured associative-ONLY vs vector retrieval, never the ADDITIVE lift. ACA
+> is **untested fairly**, not refuted. See F21 (top) for the full audit + prioritized fixes.
+
+**Claim:** the recall improvements (concept-focused query matching + broadened governs) do **not**
+produce a detectable win under interference. ON−OFF = **−2.7pt [−18.9, +12.2] n.s.** (F19 was +1.5),
+target-hit **22%**, assoc-hit **16%**. Across two honest attempts ACA stays neutral, and `value`
+constraints are **never** surfaced under interference (0% both runs).
+
+**What Wave 2b changed (validated on the diagnostic, `acaDiag.ts`, N=8):** embedding the query
+CONCEPTS instead of the full trigger sentence lifts the relevant query↔governs cosine +0.06–0.14
+(causal .51→.58, state .45→.50, goal .56→.70, value .45→.56); broadened governs (5–8 trigger-shaped
+tags) fixed the value case's tags. On the *isolated* diagnostic, both levers clearly help.
+
+**But the interference run did not improve (N=37, 40 constraints, live Qwen, own judge):**
+| relation | N | OFF | ON | hit | assoc | lex | embed | none |
+|---|---|---|---|---|---|---|---|---|
+| causal | 10 | 80 | 95 | 60% | 40% | 30% | 10% | 60% |
+| state  | 7  | 43 | 14 | 14% | 14% | 0% | 14% | 86% |
+| goal   | 10 | 25 | 40 | 10% | 10% | 10% | 0% | 90% |
+| value  | 10 | 40 | 20 | 0% | 0% | 0% | 0% | 100% |
+| **overall** | 37 | **47.3** | **44.6** | **22%** | **16%** | 11% | 5% | — |
+
+**Honest caveats (this is NOT a clean refutation of the idea):** (1) F19 and F20 are **not
+comparable** — different N (33 vs 37), different ingest survivors under rate-limiting, wide
+overlapping CIs. (2) embed-hit *fell* 21%→5%, opposite the diagnostic's prediction — most likely the
+extra concept-embed call **failed under Qwen 429 and fell back to the full-query vector**, so Wave 2b
+was under-tested; a clean re-run needs healthy quota. (3) N=37 is underpowered (CI ±15pt).
+
+**Robust conclusion (survives the caveats):** [CORRECTED — see banner: read "neutral" as "no detectable
+win at this N; the test is also unfair to ACA (replace-mode)"] across two attempts ACA shows no detectable win under interference
+(ON−OFF spans 0 both times), and the hardest categories (`value` 0%, `goal` 10%) are essentially
+unreachable by concept matching over LLM-authored governs tags. The recall bottleneck is **not**
+cheaply fixable by threshold / concept-focus / governs-breadth tweaks. **Decision:** stop iterating the
+ACA mechanism on noisy quota; the defensible contributions are (a) the **falsifiable-metric methodology
++ interference harness** (a real methods result — it caught an unfalsifiable +2.5, see F17) and (b) a
+**documented honest negative**. Pivot to bank the measured factual win (F15) and/or write up.
+
+---
+
+## F19 — Interference-scale: ACA fires but shows no DETECTABLE win (+1.5pt, CI spans 0); underpowered
+
+> **⚠️ CORRECTED (self-audit):** "no detectable win," not "neutral" — N=33, CI [−10.6,+15.2], badly
+> underpowered. Also note the replace-mode handicap (see F20 banner). And a reproducibility bug: this
+> run's raw JSONL was later overwritten in-place by F20 (output path keyed only by LP_PER_TYPE), so the
+> +1.5/27%/21% numbers here are not independently re-derivable (the lost run was the ACA-favorable one).
+
+**Claim:** on the decisive setting — all constraints in ONE store, so the standing net cannot
+brute-force the target and the associative path must SELECT it — ACA is **neutral**: ON−OFF =
+**+1.5pt, 95% CI [−10.6, +15.2], n.s.** The Wave-2 embedding mechanism genuinely fires here (unlike
+isolated mode), but it recalls the correct constraint too rarely to move the aggregate.
+
+**Setup:** `npm run cog:interference` (`src/eval/locomoPlusInterference.ts`), live Qwen, own judge,
+36 constraints co-resident in one store, N=33 targets (7 of 40 cues produced no constraint), 2026-07-15.
+
+| relation | N | OFF | ON | GATE | target-hit | assoc | lex | embed | none |
+|---|---|---|---|---|---|---|---|---|---|
+| causal | 7  | 86 | 64 | 86 | 57% | 43% | 0% | 43% | 43% |
+| state  | 6  | 58 | 67 | 50 | 50% | 50% | 17% | 33% | 50% |
+| goal   | 10 | 20 | 30 | 25 | 20% | 20% | 0% | 20% | 80% |
+| value  | 10 | 30 | 35 | 30 | **0%** | 0% | 0% | 0% | **100%** |
+| **overall** | 33 | **43.9** | **45.5** | **43.9** | **27%** | **24%** | 3% | 21% | — |
+
+**Reading (honest):**
+- **Interference is real:** OFF collapses 90% (isolated, F18) → **44%** here. With 36 competitors the
+  no-ACA arm genuinely cannot surface the right constraint — the selection problem isolated mode lacked.
+- **The mechanism fires:** embedding activation **21%** overall (43% causal) vs **0%** isolated (F18) —
+  the threshold fix + a real selection problem vindicate Wave 2's direction. Lexical is ~dead (3%).
+- **But recall is the wall:** target-hit only **27%**; 73% of targets are never recalled. Failure is
+  concentrated in **goal (20%) and value (0% — never surfaced)**: governs tags too narrow / disconnected
+  for those cues (F18's governs-quality ceiling). Where recall works (causal/state, hit 50–57%), ACA is
+  competitive; where it doesn't, ACA can't help.
+- The N=7 smoke's "ON hurts −21pt" was small-sample noise; at N=33 ON is neutral (+1.5).
+
+**Verdict:** ACA as built does **not** deliver a significant win on its home turf. The bottleneck is
+now clearly **recall of the target constraint** (governs extraction + concept matching for goal/value),
+not injection precision. **Status:** ✅ decisive honest negative — the mechanism works, its recall does
+not yet. **Caveats:** N=33 single run, own judge, wide CI (underpowered), moderate interference (36
+constraints). **Fork:** push recall (better/broader governs extraction, embed query CONCEPTS not the
+full trigger, threshold sweep) OR accept the negative and bank the already-measured factual win (F15).
+
+---
+
+## F18 — Wave 2 concept-embedding activation fires 0% (threshold + isolated-mode both wrong)
+
+**Claim:** Wave 2 (concept-embedding constraint activation) does **not** fire at scale, and — more
+importantly — the isolated LoCoMo-Plus setting is **structurally unable** to demonstrate ACA's value.
+Both are diagnosed with real numbers, not assumed.
+
+**Evidence — the N=200 run (live Qwen, own judge, `LP_PER_TYPE=50`, 0 skipped):**
+| relation | N | OFF | ON | GATE | created | assoc-hit | lex | embed | standing |
+|---|---|---|---|---|---|---|---|---|---|
+| causal | 50 | 98.0 | 98.0 | 99.0 | 68% | 10% | 10% | 0% | 58% |
+| state  | 50 | 93.0 | 92.0 | 94.0 | 76% | 0% | 0% | 0% | 76% |
+| goal   | 50 | 84.0 | 83.0 | 84.0 | 100% | 0% | 0% | 0% | 100% |
+| value  | 50 | 85.0 | 88.0 | 89.0 | 98% | 0% | 0% | 0% | 98% |
+| **overall** | 200 | **90.0** | **90.3** | **91.5** | 85% | **2.5%** | 3% | **0%** | 83% |
+
+ACA ON−OFF = **+0.3pt [−1.8, +2.3] n.s.**; embedding activation fired on **0%** of cases.
+
+**Root cause (diagnosed, `src/eval/acaDiag.ts`, 4 cases):** `governsEmbedding` IS set at ingest
+(works). But the query↔governs cosine for the *relevant* constraint is **0.54 (causal), 0.56 (goal),
+0.45 (state), 0.35 (value)** — all **below the 0.6 threshold**, so the path never fires. The
+full-trigger-sentence vs short-governs-tags signal is compressed into a narrow 0.35–0.56 band; and the
+`value` governs (`injustice, conflict, workplace, ethics`) are too domain-specific to match a
+neighbour-noise trigger even though the value applies (governs-quality ceiling, as the review warned).
+
+**The strategic finding:** OFF **90.0** ≈ ON **90.3**, with standing-hit **76–100%**. In isolated mode
+the store holds ~1 constraint, so the standing safety net already surfaces it and there is **no
+selection problem** for the associative path to solve. So isolated LoCoMo-Plus cannot show ACA's value
+by construction — the associative mechanism only bites under **interference** (many constraints stored,
+must select the right one). The N=40 (F17) "lexical 15%" was small-sample noise; at N=200 it is 3%.
+
+**Action taken:** threshold lowered 0.6 → **0.5** (evidence-based provisional: catches the 0.54/0.56
+clearly-relevant pairs; still rejects the 0.35 weak one) — but NOT re-run in isolated mode, because the
+score cannot move there (OFF≈ON). **Status:** ✅ honest negative + root cause. **Next (the only setting
+that can decide ACA):** an **interference-scale** eval — N constraints in one store, measure whether
+calibrated associative activation beats the standing net at *selecting* the right one. That, plus a
+threshold sweep and better governs extraction, is where ACA is validated or honestly killed.
+
+---
+
+## F17 — The cognitive metric was unfalsifiable; a strict metric shows ACA's +2.5 does NOT reproduce
+
+**Claim (corrects F16):** the LoCoMo-Plus hit metric could not distinguish a real associative hit from
+the always-on fallback, so the reported **+2.5** ACA lift was never falsifiable. With a strict metric
+it does **not** reproduce: on the Qwen stack (the submission stack) ACA is **−3.8pt, 95% CI [−8.8,
++0.0] — not significant (spans 0)**, and the associative path fires on only **15%** of cases.
+
+**Root cause (code-verified, multi-agent adversarial review):** `hitOn = recOn.selected.some(isConstraint)`
+(`locomoPlus.ts`) was satisfied by the always-on `standing` safety net (`retriever.ts`, `standingLimit:3`)
+on *every* query, in both ON and OFF arms — so no run could tell "the associative edge fired and helped"
+from "the fallback supplied the same constraints." The +2.5 (< the documented ~2.6pt judge noise) was
+therefore indistinguishable from zero by construction.
+
+**Fix shipped (Wave 1, measurement-only, zero retrieval-behavior change):**
+- **Strict per-id hit metric** — capture the specific constraint id the write path created (`remember`'s
+  `touched`) and assert *that* id is recalled (`locomoPlus.ts`).
+- **Activation-source telemetry** — `activateConstraints` returns a `sources` map built from the RAW
+  **pre-dedup** lexical set (`constraints.ts`), so a true lexical hit is visible even when dedup/slice
+  moves the single stored constraint into `standing`; `retriever.ts` reports `constraintSources` pre-gate.
+  Per-case source ∈ {lexical, standing, none} (`lexical` = the ACA associative claim).
+- **Bootstrap 95% CI** on the paired per-case delta (`src/util/stats.ts`, seeded/deterministic) — if the
+  interval spans 0 the lift is noise.
+- **`created%`** — separates a *write-path* miss (no constraint made) from a *read-path* activation miss.
+- **Corrected recall bug** — constraints were categorically dropped from episodic packing even when ACA
+  was OFF (`retriever.ts`); now gated on `useConstraints`, so the default path no longer silently drops
+  constraint-typed memories.
+- **`kind` whitelist** (`extractor.ts`) — `causal` is not a valid `Memory.kind`; it is coerced to
+  episodic and surfaced (not silently mis-typed).
+
+**Evidence (real, live Qwen `qwen-plus`/`qwen3-max`/`qwen-max` failover, own judge, N=40 = 10/type, 0 skipped):**
+| relation | N | OFF | ON | GATE | created | lexical-hit | standing | none |
+|---|---|---|---|---|---|---|---|---|
+| causal | 10 | 100.0 | 100.0 | 100.0 | 80% | 10% | 70% | 20% |
+| state  | 10 | 95.0  | 95.0  | 95.0  | 60% | 20% | 40% | 40% |
+| goal   | 10 | 90.0  | 90.0  | 85.0  | 100% | 30% | 70% | 0% |
+| value  | 10 | 85.0  | 70.0  | 75.0  | 100% | **0%** | 100% | 0% |
+| **overall** | 40 | **92.5** | **88.8** | **88.8** | 85% | **15%** | 70% | 15% |
+
+**ACA ON−OFF = −3.8pt [−8.8, +0.0], n.s.** `value` regresses −15 (surfaced only via standing; *applying*
+it hurts there). `created%` confirms the write-path gap (causal 80%, state 60%: some cues make no
+constraint at all). The offline gate (`test:constraint`) now also asserts `C1=lexical`, `C2=standing`,
+and CI determinism — 6/6 checks pass.
+
+**Status:** ✅ metric now falsifiable, and it immediately falsified the +2.5 headline (on the *submission*
+stack, which is more representative than F16's Gemini run — not less). **Caveats:** N=10/cell single run;
+mid-run 429 model-failover adds cross-case variance; still the repo's own judge. **Next:** Wave 2 —
+concept-embedding activation — now has a real baseline to beat (lexical-hit 15%, CI spanning 0); if it
+doesn't lift lexical-hit and move the CI off zero, it isn't working.
+
+---
+
 ## F16 — Cognitive memory (LoCoMo-Plus): ACA works end-to-end; naive lexical activation is brittle
 
 **Claim:** the real prize is **Level-2 cognitive memory** (state/goal/value/causal constraints), where
@@ -38,7 +291,10 @@ activate by concept **embedding** similarity (embed governs at ingest, embed tri
 recall, cosine-match) or an LLM trigger-concept expansion — future work.
 
 **Status:** ✅ mechanism validated offline + isolated; ⏳ interference-scale needs the concept-semantic
-fix. **Caveats:** own Gemini judge (internal before/after, not paper-comparable); isolated mode is
+fix. **⚠️ SUPERSEDED IN PART BY F17:** the +2.5 headline below was measured with an unfalsifiable
+metric (the `standing` fallback satisfied the hit check in both arms) and does NOT reproduce under the
+strict metric (−3.8pt, CI spans 0; associative path fires 15%). Treat the mechanism as validated but
+the +2.5 lift as retracted. **Caveats:** own Gemini judge (internal before/after, not paper-comparable); isolated mode is
 optimistic vs the paper's long-context setting; non-conflicting triggers pass in both arms so the lift
 is a lower bound. Full writeup in **PAPER.md**. Built via Gemini CLI (Vertex, gemini-2.5-pro),
 hardened by review (caught: associative path not firing, judge "incorrect"→correct substring bug, two
@@ -46,7 +302,15 @@ unterminated string literals).
 
 ---
 
-## F15 — Reranker ON closes most of the Mem0 gap: 64.5% on conv-26 (rerank effect, NOT temporal)
+## F15 — [CONFOUNDED] 64.5% on conv-26; the "+5.3 = reranker" attribution does NOT hold
+
+> **⚠️ RETRACTED attribution (self-audit).** The 59.2%→64.5% delta swapped FOUR things at once vs the
+> F14 baseline: chat model (Gemini→Qwen), embed model/index (v3→v4, different candidate set), the LLM
+> JUDGE (same provider grades answers, so the grader changed too), AND rerank off→on. Temporal is
+> correctly ruled out, but the reranker's ISOLATED contribution is unmeasured — it could be all, some,
+> or none of the +5.3. The 64.5% number is real; the causal claim "reranker is worth +5.3" is not.
+> A clean test (wire QwenReranker into the hybrid provider = fix chat/embed/judge, toggle ONLY rerank,
+> full-10 vs the F13 60.6% floor) is the pending "bank the factual win" work — NOT yet run.
 
 **Claim:** activating the cross-encoder reranker (the all-Qwen provider path) lifts conv-26 to
 **64.5%** LLM-judge — within **~2.4 pts of Mem0's cited ~66.9%** — at a fraction of Mem0's ingest

@@ -121,6 +121,21 @@ export class MemoryAgent {
     // ingestion cost on real haystacks).
     const embeddings = await this.provider.embed(writeOps.map((o) => o.text!));
 
+    // Wave 2: batch-embed each constraint's `governs` tags at ingest, so concept-embedding
+    // activation on the recall hot path needs NO extra embed call. Index-aligned with writeOps.
+    const govStrings = writeOps.map((o) =>
+      o.governs && o.governs.length && isConstraint({ kind: o.kind }) ? o.governs.join(", ") : ""
+    );
+    const govToEmbed = govStrings.filter((s) => s);
+    const govEmbList = govToEmbed.length ? await this.provider.embed(govToEmbed) : [];
+    const govEmbByIdx = new Map<number, number[]>();
+    let gi = 0;
+    govStrings.forEach((s, i) => {
+      if (!s) return;
+      const e = govEmbList[gi++];
+      if (e) govEmbByIdx.set(i, e);
+    });
+
     for (let i = 0; i < writeOps.length; i++) {
       const op = writeOps[i]!;
       const embedding = embeddings[i];
@@ -138,6 +153,7 @@ export class MemoryAgent {
           existing.validFrom = validFrom;
           existing.kind = op.kind ?? existing.kind;
           existing.governs = op.governs ?? existing.governs;
+          if (govEmbByIdx.has(i)) existing.governsEmbedding = govEmbByIdx.get(i);
 
           this.store.upsert(existing);
           this.graph.link(existing.id, existing.entities);
@@ -167,6 +183,7 @@ export class MemoryAgent {
         valid: true,
         kind: op.kind ?? "episodic",
         governs: op.governs ?? [],
+        governsEmbedding: govEmbByIdx.get(i),
       };
       this.store.upsert(memory);
       this.graph.link(memory.id, memory.entities);
