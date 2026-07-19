@@ -83,10 +83,11 @@ so we **retracted the attribution** and ran the clean test: reranker ON vs OFF a
 same chat/embed/judge/index, both arms per-question in one process (paired), with the rerank actually
 asserted to have fired.
 
-> **Result:** rerank adds **no detectable accuracy** — ON−OFF ≈ **−0.2pt, 95% CI [−2.4, +2.0], n.s.**
-> _(paired A/B running over the full 1,540-QA benchmark; the delta has been stable at ≈0 since N≈300,
-> now at N≈660. This measures the rerank layer via an LLM reranker on the dev stack — the Qwen
-> `qwen3-rerank` cross-encoder number + its speed profile is a pending same-harness replication.)_
+> **Result (full benchmark, 1,540 QA, paired, 0 integrity violations):** rerank adds **no accuracy** —
+> OFF 61.7% vs ON 60.7%, **ON−OFF = −1.0pt, 95% CI [−2.5, +0.5], n.s.** (if anything a slight drag on
+> every category except temporal). _This measures the rerank layer via an LLM reranker on the dev
+> stack — the Qwen `qwen3-rerank` cross-encoder number + its speed profile is a pending same-harness
+> replication._
 
 **Why this is a feature, not a loss:** it means the **cheap embed-only path is already competitive**,
 and we don't spend rerank latency on a non-effect. We know this because we measured it, not because we
