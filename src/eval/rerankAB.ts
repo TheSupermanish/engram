@@ -71,14 +71,15 @@ async function main() {
 
   const cacheDir = join(process.cwd(), ".data", "engramcache"); mkdirSync(cacheDir, { recursive: true });
   const tag = "engram_" + name.replace(/[^\w.-]/g, "_");
+  const rerankId = process.env.RERANKER === "gemini" ? "gemini-rerank" : (process.env.QWEN_RERANK_MODEL ?? "qwen3-rerank");
   const outDir = join(process.cwd(), ".data", "rerankAB"); mkdirSync(outDir, { recursive: true });
   // Output path is versioned by every knob that changes the numbers, so runs never clobber (F19).
-  const runKey = `${tag}__c${CAND}_t${TOKB}_tw${TEMP_W}__n${N}`;
+  const runKey = `${tag}__c${CAND}_t${TOKB}_tw${TEMP_W}__${rerankId}__n${N}`;
   const outFile = join(outDir, `${runKey}.jsonl`);
 
   console.log(`\n=== CLEAN reranker A/B on LOCOMO (provider: ${name}) ===`);
   console.log(`samples: ${N}/${data.length}, cat 5 excluded · candidates=${CAND} tokenBudget=${TOKB} temporalW=${TEMP_W}`);
-  console.log(`single variable: reranker OFF (cosine) vs ON (${process.env.QWEN_RERANK_MODEL ?? "qwen3-rerank"}) — everything else identical`);
+  console.log(`single variable: reranker OFF (cosine+BM25) vs ON (${rerankId}) — everything else identical`);
   console.log(`checkpoint → ${outFile}\n`);
 
   // Resume: load any rows already scored so a re-run continues instead of re-billing them.

@@ -7,7 +7,7 @@ import type { Provider } from "./provider.js";
 import { MockProvider } from "./provider.js";
 import { QwenProvider } from "./qwen.js";
 import { GeminiVertexProvider } from "./gemini.js";
-import { NoopReranker, QwenReranker, type Reranker } from "../engine/reranker.js";
+import { NoopReranker, QwenReranker, LLMReranker, type Reranker } from "../engine/reranker.js";
 
 export function makeProvider(): { provider: Provider; reranker?: Reranker; name: string } {
   const forced = process.env.MEMORY_PROVIDER;
@@ -40,10 +40,18 @@ export function makeProvider(): { provider: Provider; reranker?: Reranker; name:
     // NOTE: with routing on, the router hardcodes useRerank:true, so rerank is ALWAYS-ON (only graph
     // expansion / budget widening are selective). Rerank silently degrades to cosine on error, so a
     // rerank-ON benchmark MUST assert rec.reranked or it can log a cosine-only run as the reranker.
-    const reranker = new QwenReranker({
-      apiKey: process.env.QWEN_API_KEY ?? "",
-      model: process.env.QWEN_RERANK_MODEL ?? "qwen3-rerank",
-    });
+    // RERANKER=gemini uses an LLM pointwise reranker on Gemini (qwen3-rerank free quota is
+    // exhausted — 403 FreeTierOnly). Banks the architectural rerank win now; replicate the Qwen
+    // cross-encoder number later on paid credit. Default stays qwen3-rerank for back-compat.
+    const useGeminiRerank = process.env.RERANKER === "gemini";
+    const reranker = useGeminiRerank
+      ? new LLMReranker((m, o) => chat.chat(m, o))
+      : new QwenReranker({
+          apiKey: process.env.QWEN_API_KEY ?? "",
+          model: process.env.QWEN_RERANK_MODEL ?? "qwen3-rerank",
+        });
+    // NOTE: `name` is the cache-tag key and MUST stay stable across reranker choice — the reranker
+    // does not affect the embed-only index, so both reranker variants reuse the same cached index.
     return { provider, reranker, name: "hybrid(gemini-chat+qwen-embed)" };
   }
 
