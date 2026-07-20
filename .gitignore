@@ -14,3 +14,6 @@ dist/
 # Local archives / large media
 *.zip
 video/
+
+# TS build cache
+*.tsbuildinfo
