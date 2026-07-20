@@ -19,7 +19,7 @@ import {
 } from "../../dist/engine/forgetting.js";
 import { answer } from "../../dist/eval/answerer.js";
 import type { Memory, ScoredMemory } from "../../dist/types.js";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -46,61 +46,43 @@ export interface Persona {
   emoji: string;
   tagline: string;
   convo: string;
+  /** Optional pre-embedded LOCOMO index (in .data/engramcache) to import instead of extracting a
+   *  short scripted convo — gives the agent a real, multi-session memory (hundreds of memories). */
+  cache?: string;
 }
 
 export const PERSONAS: Persona[] = [
   {
-    id: "maya",
-    name: "Maya",
-    emoji: "🏃‍♀️",
-    tagline: "marathoner · data scientist",
-    convo: `Maya: I just signed up for the Tokyo marathon in March.
-Friend: Nice! Are you following a plan?
-Maya: Hal Higdon intermediate. My longest run so far is 18km.
-Friend: What shoes are you running in?
-Maya: I switched to Nike Vaporfly last month — my old Pegasus gave me knee pain.
-Friend: How's work going?
-Maya: I left the hospital in January, I'm a data scientist at a fintech now.
-Friend: Big change! Congrats.
-Maya: Thanks. Also my daughter Mia turned 3 last week, we threw a dinosaur party.`,
+    id: "caroline",
+    name: "Caroline & Melanie",
+    emoji: "💬",
+    tagline: "LOCOMO · multi-session shared memory",
+    convo: "",
+    cache: "conv-26__engram_hybrid_gemini-chat_qwen-embed_.json",
   },
   {
-    id: "diego",
-    name: "Diego",
-    emoji: "🚴",
-    tagline: "head chef · cyclist",
-    convo: `Diego: I'm training for a 100km charity bike ride next month.
-Friend: On the road bike?
-Diego: Yeah, my Canyon. I ride out to the coast every Sunday now.
-Friend: How's the restaurant?
-Diego: We just opened a second location downtown — I'm head chef at both.
-Friend: Congrats! Long hours?
-Diego: Brutal, but I love it. My dog Basil keeps me sane on the commute.
-Friend: What are you cooking these days?
-Diego: A lot of Oaxacan mole — I went to Mexico in spring to learn it.`,
+    id: "jon",
+    name: "Jon & Gina",
+    emoji: "🗨️",
+    tagline: "LOCOMO · multi-session shared memory",
+    convo: "",
+    cache: "conv-30__engram_hybrid_gemini-chat_qwen-embed_.json",
   },
   {
-    id: "priya",
-    name: "Priya",
-    emoji: "🎸",
-    tagline: "session guitarist · climber",
-    convo: `Priya: I finally moved to Berlin last month.
-Friend: How's it going?
-Priya: Love it. I'm teaching guitar and doing session work at a studio in Kreuzberg.
-Friend: Are you still climbing?
-Priya: Every week — mostly bouldering at the gym near me. Working a V6 project.
-Friend: Any shows coming up?
-Priya: Recording an EP in the fall, all fingerstyle acoustic.
-Friend: Can't wait. Miss anything from home?
-Priya: My mom's cooking, honestly. And my old band.`,
+    id: "john",
+    name: "John & Maria",
+    emoji: "🧵",
+    tagline: "LOCOMO · multi-session shared memory",
+    convo: "",
+    cache: "conv-41__engram_hybrid_gemini-chat_qwen-embed_.json",
   },
 ];
 
-/* suggested prompts that make the divergence pop */
+/* suggested prompts for the LOCOMO multi-session histories */
 export const SUGGESTED = [
-  "What do they do to stay active?",
-  "What's their job?",
-  "What changed recently in their life?",
+  "What have they talked about over time?",
+  "What's changed in their life recently?",
+  "What do they care about?",
 ];
 
 interface AgentSlot {
@@ -151,6 +133,26 @@ export function providerName() {
   return multi().providerName;
 }
 
+/** Raw LOCOMO memories are imported embed-only, so importance is a flat default (0.5). Derive a
+ *  meaningful importance from real signals: how many distinct non-filler entities the memory
+ *  references, its length (substance), first-person self-disclosure (memorable), minus a penalty
+ *  for questions/greetings. Gives real spread so "most impactful" ranking is meaningful. */
+const IMP_STOP = new Set(
+  ("hey hi hello wow thanks thank good how well haha lol nice cool great sure right now today yeah oh ok okay yes no the and for that this have has was were will can just really back thing about with from you your they them her his him she " +
+    "january february march april may june july august september october november december").split(" ")
+);
+function scoreImportance(mems: Memory[]): void {
+  for (const m of mems) {
+    const ents = (m.entities || []).filter((e) => e.length > 2 && !IMP_STOP.has(e.toLowerCase()));
+    const uniqEnt = new Set(ents.map((e) => e.toLowerCase())).size;
+    const len = (m.text || "").length;
+    const firstPerson = /\b(i|i'm|i've|my|me)\b/i.test(m.text || "");
+    const question = /\?/.test(m.text || "");
+    const imp = 0.32 + Math.min(0.4, uniqEnt * 0.07) + Math.min(0.16, len / 800) + (firstPerson ? 0.1 : 0) - (question ? 0.08 : 0);
+    m.importance = Math.max(0.2, Math.min(0.97, Math.round(imp * 100) / 100));
+  }
+}
+
 /** Seed a persona's memory once via the EXTRACT path — the LLM distills atomic facts, entities,
  *  and typed relation triples (the GraphRAG knowledge graph). One call over the whole convo keeps
  *  it fast. Idempotent + concurrency-safe. */
@@ -161,7 +163,19 @@ export async function ensureSeeded(id: string): Promise<void> {
   const persona = PERSONAS.find((p) => p.id === id)!;
   const today = new Date().toISOString().slice(0, 10);
   s.seeding = (async () => {
-    await s.agent.remember(persona.convo, { sessionDate: today });
+    if (persona.cache) {
+      // Import a pre-embedded LOCOMO conversation (real multi-session memory). Synchronous +
+      // fast: embeddings are already in the cache, so no LLM/embed calls on seed.
+      const file = join(ROOT, ".data", "engramcache", persona.cache);
+      if (existsSync(file)) {
+        const raw = JSON.parse(readFileSync(file, "utf8")) as Memory[] | Record<string, Memory>;
+        const mems = Array.isArray(raw) ? raw : Object.values(raw);
+        scoreImportance(mems); // raw import leaves importance flat at 0.5 — derive real spread
+        s.agent.import(mems);
+      }
+    } else if (persona.convo) {
+      await s.agent.remember(persona.convo, { sessionDate: today });
+    }
     s.seeded = true;
     s.seeding = null;
   })();
