@@ -19,7 +19,7 @@ favorite ideas.
   LLM extraction (~hundreds of LLM calls per conversation).
 - **Fast recall.** p50 **684 ms** / p95 **2.2 s** end-to-end recall over the full benchmark.
 - **We proved the expensive layer isn't worth it.** A clean, single-variable A/B shows the
-  cross-encoder rerank layer adds **≈ 0 accuracy** (ON−OFF ≈ −0.2pt, 95% CI spans 0). So the fast
+  cross-encoder rerank layer adds **≈ 0 accuracy** (ON−OFF −1.0pt, 95% CI [−2.5, +0.5], n.s.). So the fast
   path *is* the product — we don't pay rerank latency for a non-effect. (Full numbers below.)
 - **Honest on the hard problem.** On *cognitive* memory (state/goal/value/causal constraints, where
   specialized memory systems score **below a bare LLM**), we built a novel mechanism, made it fire,
