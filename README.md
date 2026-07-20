@@ -1,64 +1,91 @@
-# qwen-memory-agent
+# Engram — a fast, honestly-benchmarked persistent memory agent
 
-A best-and-fastest **persistent memory agent** (MemoryAgent track). Tiered, extraction-based
-memory with Ebbinghaus forgetting and token-budgeted recall. TypeScript, **zero runtime
-dependencies** (native `fetch` + pure-TS vector math), so there's nothing to break.
+**Global AI Hackathon with Qwen Cloud · Track 1: MemoryAgent**
 
-See **[MEMORY_AGENT_DESIGN.md](./MEMORY_AGENT_DESIGN.md)** for the research-backed design and citations.
+A persistent memory agent that accumulates experience, remembers user preferences, and recalls
+across sessions — built in **TypeScript with zero runtime dependencies** (native `fetch` +
+pure-TS vector math) on **Qwen Cloud (DashScope)**. It does the three things the MemoryAgent brief
+asks for, each one *measured* rather than asserted:
+
+- **Efficient store & retrieve** — embed-only ingest (seconds/conversation), sub-second recall (p50 684 ms).
+- **Timely forgetting** — an Ebbinghaus decay + archive sweep: critical memories persist, stale ones age out.
+- **Recall in a limited window** — token-budget packing selects the right handful. *Long context is not memory.*
+
+Every number in this repo is falsifiable and adversarially audited — including the ones that killed
+our own favorite ideas. Full writeup: **[SUBMISSION.md](./SUBMISSION.md)**. The build story:
+**[BLOG.md](./BLOG.md)**.
+
+## Architecture
+
+![Engram architecture — one engine, three paths](./docs/architecture.png)
+
+```
+remember(turn) ─▶ extractor (LLM: ADD/UPDATE/DELETE/NOOP) ─▶ embed ─▶ vector store + entity graph
+               └▶ episodic raw layer (embed-only) — the recall safety net
+recall(query)  ─▶ ROUTER (simple → fast vector-only | hard → widen + graph + rerank)
+               ─▶ candidates ─▶ [graph expand · multi-hop] ─▶ relevance (cosine+BM25, or rerank)
+               ─▶ score(relevance + recency + importance + frequency + temporal-fit)
+               ─▶ token-budget pack ─▶ reinforce
+forget()       ─▶ Ebbinghaus retention sweep ─▶ archive low-retention memories
+```
+
+## Proof of Alibaba Cloud (Qwen Cloud) use
+
+All model calls go to **Alibaba Cloud's DashScope / Qwen Cloud** OpenAI-compatible endpoint. The
+single file that talks to Alibaba Cloud is **[`src/providers/qwen.ts`](./src/providers/qwen.ts)**
+(chat `/chat/completions` + `/embeddings` against `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`,
+Qwen `qwen-plus`/`qwen3-max`/`qwen-max` chat, `text-embedding-v3/v4`, `qwen3-rerank`). Configure via
+`.env` (see `.env.example`). Provider is a one-line swap (`MEMORY_PROVIDER`); nothing else changes.
 
 ## Quick start
 
 ```bash
 npm install
-npm run demo        # runs offline with the built-in MockProvider — no API key needed
-npm run typecheck
+npm run demo        # offline memory loop with the built-in MockProvider — no API key needed
+npm run typecheck   # zero-dep TS, strict
+
+# Web console (multi-agent demo: private memory per persona, live recall, forgetting curve):
+npm run build       # compile the engine → dist/
+cd web && npm install && npm run dev   # http://localhost:31415
 ```
 
-Point it at QwenCloud by copying `.env.example` → `.env` and filling in `QWEN_API_KEY`,
-`QWEN_BASE_URL`, and the model ids. (Provider assumes an OpenAI-compatible API — confirm
-the exact paths from the QwenCloud docs; if they differ, only `src/providers/qwen.ts` changes.)
+Point it at Qwen Cloud by copying `.env.example` → `.env` (`QWEN_API_KEY`, `QWEN_BASE_URL`, model ids).
 
-## Architecture (v1)
+## Results (honest)
 
-```
-remember(turn) ──▶ extractor (LLM: ADD/UPDATE/DELETE/NOOP) ──▶ embed ──▶ vector store + graph
-recall(query)  ──▶ ROUTER (simple → fast vector-only | hard → widen + graph + rerank)
-                ──▶ vector candidates ──▶ [graph expand, multihop] ──▶ [qwen3-rerank, selective]
-                ──▶ score (relevance+recency+importance+freq) ──▶ token-budget pack ──▶ reinforce
-forget()       ──▶ Ebbinghaus retention sweep ──▶ archive low-retention memories
-```
+| | overall | single-hop | temporal | multi-hop | open-domain |
+|---|---|---|---|---|---|
+| Full LOCOMO, 1,540 QA (raw-episodic floor) | **60.6%** | 75.3% | 48.9% | 41.1% | 28.1% |
+| conv-26, all-Qwen + `qwen3-rerank` | **64.5%** | 80.0% | 64.9% | 34.4% | 53.8% |
 
-| File | Role |
-|---|---|
-| `src/engine/memoryAgent.ts` | Orchestrator: `remember` / `recall` / `forget` |
-| `src/engine/extractor.ts` | Turn → atomic memory ops (Mem0 pattern) |
-| `src/engine/router.ts` | Per-query strategy: fast vector-only vs widen+graph+rerank |
-| `src/engine/reranker.ts` | `Reranker` interface + qwen3-rerank cross-encoder |
-| `src/engine/graph.ts` | Selective entity graph: expand to connected facts on multi-hop |
-| `src/engine/scorer.ts` | Linear ranking score (Generative Agents) |
-| `src/engine/forgetting.ts` | Ebbinghaus decay + reinforcement (MemoryBank) |
-| `src/engine/retriever.ts` | Candidate gen → selective rerank → token-budget packing |
-| `src/store/vectorStore.ts` | `VectorStore` interface + brute-force impl (swap for HNSW/Qdrant) |
-| `src/providers/*` | LLM/embedding providers: QwenCloud + offline Mock + factory |
-| `src/eval/*` | LongMemEval harness (accuracy + p50/p95 latency + tokens) |
+- **Recall p50 684 ms / p95 2.2 s**; embed-only ingest (no per-turn LLM extraction).
+- **Forgetting works** (`npm run test:forget`, 6/6): critical memory 0.51 retention @ 7d vs trivial 0.03.
+- **Measured honestly:** a clean 1,540-QA A/B shows the cross-encoder reranker adds ≈0 (−1.0pt, CI spans 0),
+  so we drop it from the hot path. See **[FINDINGS.md](./FINDINGS.md)** and **[RUNS.md](./RUNS.md)**.
 
-## Scripts
+## Verify it yourself (deterministic, offline, no API key)
 
 ```bash
-npm run demo        # memory loop (offline mock or QwenCloud via .env)
-npm run probe       # QwenCloud connectivity + quota check
-npm run eval        # LongMemEval scorecard
-npm run test:graph  # deterministic test of multi-hop graph expansion
+npm run test:forget      # Ebbinghaus decay + reinforcement
+npm run test:graph       # multi-hop graph expansion
+npm run test:temporal    # bi-temporal valid-time
+npm run test:constraint  # associative constraint activation + falsifiable telemetry
+npm run test:mem0        # Mem0 ADD/UPDATE/DELETE/NOOP replication
+npm run test:amem        # A-Mem note/link/evolve replication
 ```
 
-## Roadmap
+Live benchmarks (Qwen Cloud via `.env`): `npm run engram:locomo` (LOCOMO scorecard → RUNS.md) ·
+`npm run rerank:ab` (clean reranker A/B) · `npm run cog:interference` (cognitive LoCoMo-Plus eval).
 
-- **v0 (done):** extraction + vector + Ebbinghaus decay + budgeted recall.
-- **eval harness (done):** LongMemEval runner + per-type accuracy + p50/p95 + tokens.
-- **v1 (done):** query router (vector-by-default) + selective qwen3-rerank reranking.
-- **v2 (done):** selective entity-graph layer — on multi-hop queries, expand from top vector
-  hits to entity-connected facts (GraphRAG-lite, in-process, zero-dep). Proven by `test:graph`:
-  surfaces an orthogonal multi-hop fact that vector search alone misses. Sample harness: 100% (5q).
-- **v3 (next):** AttnComp-style extractive compression; consolidation/summarization; auto-tuned
-  decay (the differentiator on the unsolved selective-forgetting metric). Validate everything on
-  the full `longmemeval_s.json` and rerun Mem0/Zep/long-context baselines for head-to-head.
+## Repo map
+
+| Path | What |
+|---|---|
+| `src/engine/` | memoryAgent · extractor · router · retriever · reranker · graph · scorer · forgetting · temporal |
+| `src/providers/` | Qwen Cloud (DashScope) + hybrid + offline mock + factory (one-line swap) |
+| `src/eval/` | LOCOMO + LoCoMo-Plus harnesses, reranker A/B, deterministic tests |
+| `web/` | Next.js console wired to the compiled engine (ingest / recall / graph / forget) |
+| `SUBMISSION.md` | competition writeup · `BLOG.md` build story · `FINDINGS.md` every finding + retractions · `RUNS.md` run log |
+| `papers/` | source papers (LOCOMO, LoCoMo-Plus, Mem0, A-Mem, …) |
+
+MIT licensed.
