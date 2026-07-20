@@ -26,7 +26,7 @@ class StubProvider implements Provider {
     const user = messages[messages.length - 1]?.content ?? "";
     const u = user.toLowerCase();
 
-    if (sys.includes("extract salient")) {
+    if (sys.includes("SPECIFIC facts")) {
       // only the LATEST message should drive extraction (the prompt also carries recent
       // context, which must NOT contaminate what we extract).
       const latest = (u.split("latest message:")[1] ?? u);
