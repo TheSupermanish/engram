@@ -175,26 +175,61 @@ document.querySelectorAll(".ptab").forEach(el => el.onclick = () => {
 });
 
 async function loadGraph() {
-  $("#graphView").innerHTML = `<div class="mono" style="color:#a39e8c">loading graph…</div>`;
+  $("#graphView").innerHTML = `<div class="mono" style="color:#a39e8c;padding:6px">building graph…</div>`;
   try {
     const g = await api("/api/graph?agent=" + encodeURIComponent(current));
-    const ents = (g.entities || []).slice().sort((a, b) => b.degree - a.degree);
-    const maxDeg = ents.length ? Math.max(1, ents[0].degree) : 1;
-    const chips = ents.slice(0, 24).map(e => {
-      const sz = 11 + Math.round((e.degree / maxDeg) * 5);
-      return `<span class="ent" style="font-size:${sz}px">${esc(e.id)} <span style="color:#8fb0d4;font-size:10px">${e.degree}</span></span>`;
+    const W = 312, H = 372;
+    const degMap = {}; (g.entities || []).forEach(e => degMap[e.id] = e.degree);
+    // Build the node set FROM the relations so the graph is actually connected
+    // (picking by degree alone leaves most edges dangling off-screen).
+    const rels = (g.relations || []).slice(0, 24);
+    const order = [];
+    const seen = new Set();
+    for (const r of rels) for (const id of [r.src, r.dst]) if (!seen.has(id)) { seen.add(id); order.push(id); }
+    // pad with a few top-degree singletons if the relation set is tiny
+    (g.entities || []).slice().sort((a, b) => b.degree - a.degree).forEach(e => {
+      if (order.length < 20 && !seen.has(e.id)) { seen.add(e.id); order.push(e.id); }
+    });
+    if (!order.length) { $("#graphView").innerHTML = '<div class="mono" style="color:#a39e8c;padding:6px">no graph yet — switch to Teach and tell it a fact</div>'; return; }
+    const maxDeg = Math.max(1, ...order.map(id => degMap[id] || 1));
+    const nodes = order.map((id, i) => {
+      const ang = (i / order.length) * Math.PI * 2;
+      return { id, deg: degMap[id] || 1, x: W / 2 + Math.cos(ang) * W * 0.3, y: H / 2 + Math.sin(ang) * H * 0.3, vx: 0, vy: 0 };
+    });
+    const idx = {}; nodes.forEach((n, i) => idx[n.id] = i);
+    const edges = rels.filter(r => idx[r.src] != null && idx[r.dst] != null).map(r => ({ s: idx[r.src], t: idx[r.dst], label: r.label }));
+    // lightweight force layout (repulsion + edge springs + center gravity)
+    for (let it = 0; it < 160; it++) {
+      for (let a = 0; a < nodes.length; a++) for (let b = a + 1; b < nodes.length; b++) {
+        let dx = nodes[a].x - nodes[b].x, dy = nodes[a].y - nodes[b].y, d2 = dx * dx + dy * dy + 0.01;
+        let d = Math.sqrt(d2), f = 1500 / d2, ux = dx / d, uy = dy / d;
+        nodes[a].vx += ux * f; nodes[a].vy += uy * f; nodes[b].vx -= ux * f; nodes[b].vy -= uy * f;
+      }
+      for (const e of edges) {
+        const a = nodes[e.s], b = nodes[e.t]; let dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+        let f = (d - 66) * 0.02, ux = dx / d, uy = dy / d;
+        a.vx += ux * f; a.vy += uy * f; b.vx -= ux * f; b.vy -= uy * f;
+      }
+      for (const n of nodes) {
+        n.vx += (W / 2 - n.x) * 0.012; n.vy += (H / 2 - n.y) * 0.012;
+        n.x += n.vx * 0.5; n.y += n.vy * 0.5; n.vx *= 0.85; n.vy *= 0.85;
+        n.x = Math.max(20, Math.min(W - 20, n.x)); n.y = Math.max(20, Math.min(H - 18, n.y));
+      }
+    }
+    const lines = edges.map(e =>
+      `<line x1="${nodes[e.s].x.toFixed(1)}" y1="${nodes[e.s].y.toFixed(1)}" x2="${nodes[e.t].x.toFixed(1)}" y2="${nodes[e.t].y.toFixed(1)}" stroke="#c9d6e4" stroke-width="1"><title>${esc(nodes[e.s].id)} — ${esc(e.label)} → ${esc(nodes[e.t].id)}</title></line>`).join("");
+    const circles = nodes.map(n => {
+      const r = 4 + Math.round((n.deg / maxDeg) * 7), big = n.deg >= maxDeg * 0.55;
+      const nm = n.id.length > 15 ? n.id.slice(0, 14) + "…" : n.id;
+      return `<g><circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${r}" fill="${big ? "#2f6fb0" : "#9fbbda"}" stroke="#fff" stroke-width="1.5"><title>${esc(n.id)} · ${n.deg} links</title></circle>
+        <text x="${n.x.toFixed(1)}" y="${(n.y - r - 3).toFixed(1)}" text-anchor="middle" font-size="9" font-family="'IBM Plex Mono',monospace" fill="#55524a">${esc(nm)}</text></g>`;
     }).join("");
-    const rels = (g.relations || []).map(r =>
-      `<div class="rel"><span style="color:#2f6fb0;font-weight:600;flex:none">${esc(r.src)}</span>
-        <span class="mono" style="color:#a39e8c;font-size:10.5px;flex:none">—${esc(r.label)}→</span>
-        <span style="color:#44423a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.dst)}</span></div>`).join("");
     $("#graphView").innerHTML = `
-      <div class="sect" style="padding:4px 2px 8px">ENTITIES · sized by connections</div>
-      <div>${chips || '<span class="mono" style="color:#a39e8c">none</span>'}</div>
-      <div class="sect" style="padding:14px 2px 4px">RELATIONS · ${(g.relations || []).length}</div>
-      ${rels || '<div class="mono" style="color:#a39e8c">no relations</div>'}`;
+      <div class="sect" style="padding:4px 2px 8px">MEMORY GRAPH · ${(g.entities || []).length} entities · ${(g.relations || []).length} links</div>
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#fdfcf8;border:1px solid #e2ddce;border-radius:12px">${lines}${circles}</svg>
+      <div class="mono" style="color:#a39e8c;font-size:10px;margin-top:7px;line-height:1.5">top ${nodes.length} entities by connections · node size = degree · hover a node or link for detail</div>`;
   } catch (e) {
-    $("#graphView").innerHTML = `<div class="mono" style="color:#b0492a">graph error: ${esc(e.message)}</div>`;
+    $("#graphView").innerHTML = `<div class="mono" style="color:#b0492a;padding:6px">graph error: ${esc(e.message)}</div>`;
   }
 }
 
