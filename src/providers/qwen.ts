@@ -90,7 +90,20 @@ export class QwenProvider implements Provider {
     throw new Error(`All chat models exhausted. Last error: ${lastError}`);
   }
 
+  /** DashScope's text-embedding endpoint caps a single request at 10 inputs
+   *  (400 InvalidParameter above that), so we chunk and preserve order. */
+  private static readonly EMBED_BATCH = 10;
+
   async embed(texts: string[]): Promise<number[][]> {
+    const out: number[][] = [];
+    for (let i = 0; i < texts.length; i += QwenProvider.EMBED_BATCH) {
+      const batch = texts.slice(i, i + QwenProvider.EMBED_BATCH);
+      out.push(...(await this.embedBatch(batch)));
+    }
+    return out;
+  }
+
+  private async embedBatch(texts: string[]): Promise<number[][]> {
     const res = await fetch(`${this.cfg.baseUrl}/embeddings`, {
       method: "POST",
       headers: {

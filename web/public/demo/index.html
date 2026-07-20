@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engram — live memory agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  html,body{margin:0;height:100%;background:#f2efe6;font-family:'Instrument Sans',system-ui,sans-serif;color:#26251e;font-size:14px}
+  *{box-sizing:border-box}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes growBar{from{width:0}}
+  ::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:#d9d4c5;border-radius:4px}::-webkit-scrollbar-track{background:transparent}
+  .mono{font-family:'IBM Plex Mono',monospace}
+  .app{display:flex;height:100vh;min-height:600px}
+  .rail{width:230px;flex:none;background:#efeae0;border-right:1px solid #e2ddce;display:flex;flex-direction:column;min-height:0}
+  .brand{display:flex;align-items:center;gap:9px;height:52px;padding:0 16px;font-weight:600;border-bottom:1px solid #e6e0d3}
+  .brand .mark{width:23px;height:23px;border-radius:7px;background:#c96442;color:#fff;display:flex;align-items:center;justify-content:center}
+  .sect{padding:14px 12px 6px;font:600 10px 'IBM Plex Mono',monospace;color:#a39e8c;letter-spacing:.09em}
+  .agent{display:flex;align-items:center;gap:10px;padding:9px 11px;margin:0 8px;border-radius:9px;cursor:pointer;border:1px solid transparent;transition:all .15s}
+  .agent:hover{background:#e6e0d3}
+  .agent.on{background:#fdfcf8;border-color:#c96442}
+  .agent .emoji{font-size:17px;flex:none}
+  .agent .nm{font-size:12.5px;font-weight:600}
+  .agent .tg{font-size:10.5px;color:#a39e8c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .railfoot{margin-top:auto;padding:12px 14px;border-top:1px solid #e2ddce;font:10px 'IBM Plex Mono',monospace;color:#a39e8c}
+  .chat{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{display:flex;align-items:center;gap:11px;height:52px;padding:0 20px;flex:none;border-bottom:1px solid #ece8da}
+  .topbar .ttl{font-weight:600;font-size:13.5px;display:flex;align-items:center;gap:8px}
+  .topbar .star{color:#c96442;font-size:16px}
+  .msgs{flex:1;overflow-y:auto;min-height:0}
+  .msgwrap{max-width:740px;margin:0 auto;padding:20px 28px 30px;display:flex;flex-direction:column;gap:20px}
+  .welcome{text-align:center;animation:fadeUp .4s ease both}
+  .welcome .big{font-size:34px;color:#c96442;line-height:1}
+  .welcome h1{font-family:'Source Serif 4',Georgia,serif;font-size:24px;font-weight:600;margin:8px 0 6px}
+  .welcome p{color:#8a8574;max-width:440px;margin:0 auto;line-height:1.55}
+  .card{border:1px solid #e2ddce;border-radius:14px;background:#faf8f2;padding:16px 18px;max-width:560px;margin:16px auto 0;width:100%;text-align:left}
+  .card .hd{display:flex;align-items:center;gap:8px;margin-bottom:12px;font-weight:600;font-size:13px}
+  .card .hd .dot{width:8px;height:8px;border-radius:50%;background:#3a6ea5}
+  .mline{display:flex;align-items:center;gap:10px;font-size:12.5px;padding:5px 0}
+  .tag{padding:1px 7px;border-radius:5px;font:500 9.5px 'IBM Plex Mono',monospace;flex:none}
+  .tag.core{background:#e7efe7;color:#427453}.tag.note{background:#f7e8e1;color:#b0492a}
+  .msg{display:flex;flex-direction:column;gap:10px;animation:fadeUp .35s ease both}
+  .user{align-self:flex-end;max-width:78%;background:#e8e2d1;padding:11px 17px;border-radius:18px 18px 5px 18px;line-height:1.5}
+  .pill{align-self:flex-start;display:flex;align-items:center;gap:9px;font-size:12.5px;color:#8a8574;padding:6px 13px;border:1px solid #e2ddce;border-radius:20px;background:#faf8f2;cursor:pointer;user-select:none}
+  .pill:hover{border-color:#c96442;color:#c96442}
+  .trace{border:1px solid #e2ddce;border-radius:14px;background:#faf8f2;padding:14px 18px;display:flex;flex-direction:column;gap:9px;animation:fadeUp .3s ease both}
+  .trow{display:flex;align-items:baseline;gap:10px}
+  .chip{font:600 10.5px 'IBM Plex Mono',monospace;padding:2px 8px;border-radius:6px;flex:none;background:#e7efe7;color:#427453}
+  .hit{display:flex;align-items:center;gap:10px;font-size:12px;margin-left:6px}
+  .bar{width:56px;height:5px;border-radius:3px;background:#ece8da;overflow:hidden;flex:none}
+  .bar>span{display:block;height:100%;background:#427453;animation:growBar .7s ease both}
+  .reply{display:flex;gap:13px;align-items:flex-start}
+  .reply .av{width:26px;height:26px;border-radius:8px;background:#c96442;color:#fff;display:flex;align-items:center;justify-content:center;flex:none;margin-top:2px}
+  .reply .body{font-family:'Source Serif 4',Georgia,serif;font-size:15.5px;line-height:1.68;min-width:0}
+  .composer{flex:none;padding:10px 28px 20px}
+  .cbox{max-width:740px;margin:0 auto;display:flex;align-items:center;gap:12px;border:1px solid #ddd8c9;border-radius:16px;background:#fdfcf8;padding:8px 10px 8px 18px;box-shadow:0 2px 8px rgba(38,37,30,.05)}
+  .cbox:focus-within{border-color:#c96442}
+  .cbox input{flex:1;border:none;outline:none;background:transparent;font-size:14px;font-family:inherit;color:#26251e}
+  .cbox button{width:34px;height:34px;border:none;border-radius:11px;background:#c96442;color:#fff;font-size:16px;cursor:pointer;flex:none}
+  .cbox button:disabled{opacity:.4;cursor:default}
+  .panel{width:340px;flex:none;border-left:1px solid #e2ddce;background:#faf8f2;display:flex;flex-direction:column;min-height:0}
+  .ptabs{display:flex;gap:2px;padding:10px 14px 0;border-bottom:1px solid #e2ddce;flex:none}
+  .ptab{padding:8px 12px;font-size:12px;font-weight:600;color:#c96442;border-bottom:2px solid #c96442}
+  .plist{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+  .mem{border:1px solid #e2ddce;border-radius:11px;background:#fdfcf8;padding:11px 12px;animation:fadeUp .3s ease both}
+  .mem .top{display:flex;align-items:center;gap:6px}
+  .mem .txt{font-size:12.5px;margin:7px 0;line-height:1.45}
+  .mem .foot{display:flex;align-items:center;gap:8px;font:10px 'IBM Plex Mono',monospace;color:#a39e8c}
+  .mem .foot .bar{flex:1;height:4px}
+  .pfoot{padding:10px 15px;border-top:1px solid #e2ddce;font:10.5px 'IBM Plex Mono',monospace;color:#a39e8c;display:flex;justify-content:space-between;flex:none}
+  .spin{width:12px;height:12px;border:2px solid #c96442;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;flex:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="rail">
+    <div class="brand"><span class="mark">✳</span>Engram</div>
+    <div class="sect">AGENTS · private memory each</div>
+    <div id="agentList"></div>
+    <div class="railfoot" id="railFoot">connecting to engine…</div>
+  </div>
+  <div class="chat">
+    <div class="topbar">
+      <div class="ttl"><span class="star">✳</span><span id="hdName">Engram</span></div>
+      <div class="mono" style="color:#a39e8c" id="hdSub">live · Qwen Cloud</div>
+      <div style="flex:1"></div>
+      <div class="mono" style="color:#6e6a5b;font-size:11px" id="hdStat"></div>
+    </div>
+    <div class="msgs" id="msgs"><div class="msgwrap" id="msgwrap"></div></div>
+    <div class="composer">
+      <form class="cbox" id="composer" autocomplete="off">
+        <input id="q" placeholder="Ask this agent something it should remember…">
+        <button type="submit" id="sendBtn">↑</button>
+      </form>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="ptabs"><div class="ptab">Memory</div></div>
+    <div class="plist" id="memList"></div>
+    <div class="pfoot"><span id="memStat">—</span><span id="memGraph"></span></div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = t => String(t ?? "").replace(/[&<>]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;" }[c]));
+const tier = imp => imp >= 0.7 ? "core" : "note";
+let AGENTS = [], current = null, busy = false;
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0, 120));
+  return r.json();
+}
+
+async function boot() {
+  try {
+    const { agents } = await api("/api/agents");
+    AGENTS = agents;
+    renderAgents();
+    if (agents[0]) await selectAgent(agents[0].id);
+  } catch (e) {
+    $("#railFoot").textContent = "engine offline: " + e.message;
+  }
+}
+
+function renderAgents() {
+  $("#agentList").innerHTML = AGENTS.map(a => `
+    <div class="agent ${a.id === current ? "on" : ""}" data-id="${a.id}">
+      <span class="emoji">${a.emoji || "🧠"}</span>
+      <div style="min-width:0"><div class="nm">${esc(a.name)}</div><div class="tg">${esc(a.tagline || "")}</div></div>
+    </div>`).join("");
+  document.querySelectorAll(".agent").forEach(el =>
+    el.onclick = () => { if (!busy) selectAgent(el.dataset.id); });
+}
+
+async function selectAgent(id) {
+  current = id;
+  const a = AGENTS.find(x => x.id === id);
+  renderAgents();
+  $("#hdName").textContent = a ? a.name + " · Engram" : "Engram";
+  $("#msgwrap").innerHTML = "";
+  await loadMemories();
+  renderWelcome(a);
+}
+
+async function loadMemories() {
+  try {
+    const d = await api("/api/memories?agent=" + encodeURIComponent(current));
+    const mems = d.memories.slice().sort((x, y) => y.importance - x.importance);
+    $("#memList").innerHTML = mems.map(m => memCard(m)).join("");
+    $("#memStat").textContent = "store: " + d.total + " memories";
+    const g = d.stats && d.stats.graph;
+    $("#memGraph").textContent = g ? (g.entities + " entities · " + g.relations + " links") : "";
+    $("#railFoot").textContent = AGENTS.length + " agents · Qwen embed + Gemini chat";
+    return mems;
+  } catch (e) { $("#memStat").textContent = "memories: " + e.message; return []; }
+}
+
+function memCard(m) {
+  const t = tier(m.importance);
+  return `<div class="mem">
+    <div class="top"><span class="tag ${t}">${t}</span><div style="flex:1"></div>
+      <span class="mono" style="color:#a39e8c">imp ${m.importance.toFixed(2)}</span></div>
+    <div class="txt">${esc(m.text)}</div>
+    <div class="foot"><span class="bar"><span style="width:${Math.round((m.retention ?? 1) * 100)}%;background:${t === "core" ? "#427453" : "#c96442"}"></span></span>
+      <span>ret ${(m.retention ?? 1).toFixed(2)} · ×${m.accessCount ?? 0}</span></div>
+  </div>`;
+}
+
+function renderWelcome(a) {
+  const cards = [...$("#memList").querySelectorAll(".mem")].slice(0, 4)
+    .map(el => el.querySelector(".txt").textContent);
+  const rows = cards.map(t => `<div class="mline"><span class="tag core">memory</span><span style="flex:1;line-height:1.4">${esc(t)}</span></div>`).join("");
+  $("#msgwrap").innerHTML = `
+    <div class="welcome">
+      <div class="big">✳</div>
+      <h1>${esc(a ? a.name : "Engram")} remembers</h1>
+      <p>A persistent memory agent on Qwen Cloud. It recalls what matters into a token budget and forgets what goes stale. Ask it something from its past.</p>
+      <div class="card"><div class="hd"><span class="dot"></span>What it remembers · carried across sessions</div>${rows}</div>
+    </div>`;
+}
+
+function addUser(text) {
+  const el = document.createElement("div");
+  el.className = "msg";
+  el.innerHTML = `<div class="user">${esc(text)}</div>`;
+  $("#msgwrap").appendChild(el);
+  scrollDown();
+}
+
+function addThinking() {
+  const el = document.createElement("div");
+  el.className = "msg"; el.id = "thinking";
+  el.innerHTML = `<div class="pill"><span class="spin"></span><span style="font-weight:600">Recalling</span><span class="mono" style="color:#b3ae9c">embedding query · searching memory</span></div>`;
+  $("#msgwrap").appendChild(el); scrollDown();
+}
+
+function addReply(res) {
+  const th = $("#thinking"); if (th) th.remove();
+  const hits = (res.selected || []).slice(0, 5).map(h => {
+    const rel = Math.round(((h.components && h.components.relevance) || 0) * 100);
+    return `<div class="hit"><span class="bar"><span style="width:${rel}%"></span></span>
+      <span class="mono" style="color:#427453;font-weight:600;width:34px">${(h.score || 0).toFixed(1)}</span>
+      <span class="tag ${tier(h.importance)}">${tier(h.importance)}</span>
+      <span style="color:#6e6a5b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.text)}</span></div>`;
+  }).join("");
+  const n = (res.selected || []).length;
+  const el = document.createElement("div");
+  el.className = "msg";
+  el.innerHTML = `
+    <div class="pill" onclick="var t=this.nextElementSibling;t.style.display=t.style.display==='none'?'flex':'none'">
+      <span class="star" style="color:#c96442">✳</span>Recalled ${n} memories in ${res.recallMs}ms · router: ${esc(res.routerKind)}${res.reranked ? " · reranked" : ""} <span style="font-size:10px">▾</span></div>
+    <div class="trace">
+      <div class="trow"><span class="chip">retriever</span><span style="font-size:13px;color:#44423a">Embedded query · ranked ${n} of ${(res.ranked || []).length} candidates</span></div>
+      ${hits}
+    </div>
+    <div class="reply"><span class="av">✳</span><div class="body">${esc(res.answer)}</div></div>`;
+  $("#msgwrap").appendChild(el); scrollDown();
+}
+
+function scrollDown() { const m = $("#msgs"); m.scrollTop = m.scrollHeight; }
+
+$("#composer").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = $("#q").value.trim();
+  if (!q || busy || !current) return;
+  busy = true; $("#sendBtn").disabled = true; $("#q").value = "";
+  const wel = $("#msgwrap .welcome"); if (wel) $("#msgwrap").innerHTML = "";
+  addUser(q); addThinking();
+  try {
+    const res = await api("/api/recall", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agentId: current, query: q })
+    });
+    addReply(res);
+    $("#hdStat").textContent = "last recall " + res.recallMs + "ms · answer " + res.answerMs + "ms";
+    await loadMemories();
+  } catch (err) {
+    const th = $("#thinking"); if (th) th.remove();
+    const el = document.createElement("div"); el.className = "msg";
+    el.innerHTML = `<div class="reply"><span class="av" style="background:#b0492a">!</span><div class="body" style="font-family:inherit;color:#b0492a">Recall failed: ${esc(err.message)}</div></div>`;
+    $("#msgwrap").appendChild(el);
+  } finally { busy = false; $("#sendBtn").disabled = false; $("#q").focus(); }
+});
+
+boot();
+</script>
+</body>
+</html>
