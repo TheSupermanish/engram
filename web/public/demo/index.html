@@ -61,6 +61,13 @@
   .cbox input{flex:1;border:none;outline:none;background:transparent;font-size:14px;font-family:inherit;color:#26251e}
   .cbox button{width:34px;height:34px;border:none;border-radius:11px;background:#c96442;color:#fff;font-size:16px;cursor:pointer;flex:none}
   .cbox button:disabled{opacity:.4;cursor:default}
+  .modeToggle{max-width:740px;margin:0 auto 8px;display:flex;gap:4px}
+  .mode{border:1px solid #ddd8c9;background:#faf8f2;color:#6e6a5b;font:600 11px 'IBM Plex Mono',monospace;padding:5px 13px;border-radius:8px;cursor:pointer}
+  .mode.on{background:#f7e8e1;border-color:#c96442;color:#c96442}
+  .mode .hint{font-weight:400;color:#b3ae9c;margin-left:6px}
+  .mem.impactful{border-color:#c96442;box-shadow:0 0 0 1px #f0c9b8}
+  .impflag{font:600 9px 'IBM Plex Mono',monospace;color:#c96442;letter-spacing:.05em}
+  .chipnew{font:10.5px 'IBM Plex Mono',monospace;color:#8a6a4f;background:#f3ede0;border:1px solid #e6dfcc;padding:4px 11px;border-radius:12px;display:inline-block}
   .panel{width:340px;flex:none;border-left:1px solid #e2ddce;background:#faf8f2;display:flex;flex-direction:column;min-height:0}
   .ptabs{display:flex;gap:2px;padding:10px 14px 0;border-bottom:1px solid #e2ddce;flex:none}
   .ptab{padding:8px 12px;font-size:12px;font-weight:600;color:#c96442;border-bottom:2px solid #c96442}
@@ -91,8 +98,12 @@
     </div>
     <div class="msgs" id="msgs"><div class="msgwrap" id="msgwrap"></div></div>
     <div class="composer">
+      <div class="modeToggle" id="modeToggle">
+        <button type="button" class="mode on" data-mode="ask">Ask<span class="hint">recall + answer</span></button>
+        <button type="button" class="mode" data-mode="teach">Teach<span class="hint">digest into memory</span></button>
+      </div>
       <form class="cbox" id="composer" autocomplete="off">
-        <input id="q" placeholder="Ask this agent something it should remember…">
+        <input id="q" placeholder="Ask this agent something from its past…">
         <button type="submit" id="sendBtn">↑</button>
       </form>
     </div>
@@ -108,7 +119,17 @@
 const $ = s => document.querySelector(s);
 const esc = t => String(t ?? "").replace(/[&<>]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;" }[c]));
 const tier = imp => imp >= 0.7 ? "core" : "note";
-let AGENTS = [], current = null, busy = false;
+let AGENTS = [], current = null, busy = false, mode = "ask";
+
+document.querySelectorAll(".mode").forEach(b => b.onclick = () => {
+  if (busy) return;
+  mode = b.dataset.mode;
+  document.querySelectorAll(".mode").forEach(x => x.classList.toggle("on", x === b));
+  $("#q").placeholder = mode === "teach"
+    ? "Tell it a fact to remember (e.g. “I just switched to a plant-based diet”)…"
+    : "Ask this agent something from its past…";
+  $("#q").focus();
+});
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -151,7 +172,7 @@ async function loadMemories() {
   try {
     const d = await api("/api/memories?agent=" + encodeURIComponent(current));
     const mems = d.memories.slice().sort((x, y) => y.importance - x.importance);
-    $("#memList").innerHTML = mems.map(m => memCard(m)).join("");
+    $("#memList").innerHTML = mems.map((m, i) => memCard(m, i)).join("");
     $("#memStat").textContent = "store: " + d.total + " memories";
     const g = d.stats && d.stats.graph;
     $("#memGraph").textContent = g ? (g.entities + " entities · " + g.relations + " links") : "";
@@ -160,10 +181,11 @@ async function loadMemories() {
   } catch (e) { $("#memStat").textContent = "memories: " + e.message; return []; }
 }
 
-function memCard(m) {
+function memCard(m, i) {
   const t = tier(m.importance);
-  return `<div class="mem">
-    <div class="top"><span class="tag ${t}">${t}</span><div style="flex:1"></div>
+  const top = i === 0;
+  return `<div class="mem ${top ? "impactful" : ""}">
+    <div class="top"><span class="tag ${t}">${t}</span>${top ? '<span class="impflag">✳ MOST IMPACTFUL</span>' : ""}<div style="flex:1"></div>
       <span class="mono" style="color:#a39e8c">imp ${m.importance.toFixed(2)}</span></div>
     <div class="txt">${esc(m.text)}</div>
     <div class="foot"><span class="bar"><span style="width:${Math.round((m.retention ?? 1) * 100)}%;background:${t === "core" ? "#427453" : "#c96442"}"></span></span>
@@ -192,10 +214,25 @@ function addUser(text) {
   scrollDown();
 }
 
-function addThinking() {
+function addThinking(label, sub) {
   const el = document.createElement("div");
   el.className = "msg"; el.id = "thinking";
-  el.innerHTML = `<div class="pill"><span class="spin"></span><span style="font-weight:600">Recalling</span><span class="mono" style="color:#b3ae9c">embedding query · searching memory</span></div>`;
+  el.innerHTML = `<div class="pill"><span class="spin"></span><span style="font-weight:600">${esc(label || "Recalling")}</span><span class="mono" style="color:#b3ae9c">${esc(sub || "embedding query · searching memory")}</span></div>`;
+  $("#msgwrap").appendChild(el); scrollDown();
+}
+
+function addDigest(res) {
+  const th = $("#thinking"); if (th) th.remove();
+  const el = document.createElement("div");
+  el.className = "msg";
+  if (!res.added || !res.added.length) {
+    el.innerHTML = `<div class="pill"><span class="star" style="color:#c96442">✳</span>Nothing new to store — the extractor decided this was a duplicate or not a fact (NOOP). Store: ${res.total}.</div>`;
+  } else {
+    const chips = res.added.map(m => `<span class="chipnew">＋ ${esc(m.text)} <span style="color:#b3ae9c">· imp ${m.importance.toFixed(2)}</span></span>`).join(" ");
+    el.innerHTML = `
+      <div class="pill"><span class="star" style="color:#c96442">✳</span>Digested in ${res.digestMs}ms · ${res.added.length} memory op(s) · store now ${res.total}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:7px;margin-left:6px">${chips}</div>`;
+  }
   $("#msgwrap").appendChild(el); scrollDown();
 }
 
@@ -230,15 +267,27 @@ $("#composer").addEventListener("submit", async e => {
   if (!q || busy || !current) return;
   busy = true; $("#sendBtn").disabled = true; $("#q").value = "";
   const wel = $("#msgwrap .welcome"); if (wel) $("#msgwrap").innerHTML = "";
-  addUser(q); addThinking();
+  addUser(q);
   try {
-    const res = await api("/api/recall", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId: current, query: q })
-    });
-    addReply(res);
-    $("#hdStat").textContent = "last recall " + res.recallMs + "ms · answer " + res.answerMs + "ms";
-    await loadMemories();
+    if (mode === "teach") {
+      addThinking("Digesting", "extractor · ADD / UPDATE / DELETE / NOOP");
+      const res = await api("/api/remember", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: current, text: q })
+      });
+      addDigest(res);
+      $("#hdStat").textContent = "last digest " + res.digestMs + "ms · store " + res.total;
+      await loadMemories();
+    } else {
+      addThinking();
+      const res = await api("/api/recall", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: current, query: q })
+      });
+      addReply(res);
+      $("#hdStat").textContent = "last recall " + res.recallMs + "ms · answer " + res.answerMs + "ms";
+      await loadMemories();
+    }
   } catch (err) {
     const th = $("#thinking"); if (th) th.remove();
     const el = document.createElement("div"); el.className = "msg";
