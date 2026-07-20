@@ -36,9 +36,11 @@ associative retrieval (lexical concept overlap) that motivates concept-level sem
   consistency** (correct / partial / wrong).
 
 **The core difficulty — cue–trigger semantic disconnect.** LoCoMo-Plus is built by *filtering out*
-cue–query pairs with high BM25/embedding similarity (their reported combined rank ≈ 20, similarity
-≈ 0.51). So the memory needed ("I'm vegetarian") is deliberately dissimilar to the trigger ("where
-should we eat?"). Similarity retrieval therefore cannot surface it.
+cue–query pairs the query can recover on its own: the authors apply BM25 + MPNet similarity scoring
+to **remove** cases where the cue is repeated, paraphrased, or directly recoverable from the query,
+keeping only low-surface-similarity pairs (paper §3). So the memory needed ("I'm vegetarian") is
+deliberately dissimilar to the trigger ("where should we eat?"). Similarity retrieval therefore
+cannot surface it.
 
 **Published gap this creates (LoCoMo-Plus Table, reproduced):**
 
@@ -125,7 +127,10 @@ cognitive answerer applies relevant constraints to its reply (no factual abstent
 - **Cognitive benchmark:** LoCoMo-Plus (`.data/locomo_plus.json`), 401 cases, balanced across
   causal/state/goal/value (~100 each), no gold answer. Judge: our own `judgeConstraint`
   (correct=1 / partial=0.5 / wrong=0), so results are an **internal** before/after, **not**
-  paper-identical (their judge is gpt-4o-mini; that comparison is future work via their Python harness).
+  paper-identical. The paper's primary judge is **gemini-2.5-flash** (Table 2; robustness across
+  gemini-2.5-pro / gpt-4o / gpt-5-nano) — the same family as our Gemini judge, so our before/after is
+  closer to their protocol than a different-vendor judge would be, though not their exact model/prompt.
+  A paper-identical score is future work via their Python harness.
 - **Ablation control:** `useConstraints` per-recall override lets ACA-ON and ACA-OFF run over the
   *identical* store.
 - **Two eval modes:** *isolated* (one cue per case, no interference — isolates the answer-side value
@@ -233,9 +238,10 @@ deliberately sidestep this to measure the *answer-side* value first.
 
 ## 7. Threats to validity
 
-- **Own judge.** Cognitive results use our Gemini `judgeConstraint`, not the paper's gpt-4o-mini;
-  numbers are internal before/after, not podium-comparable. Paper-comparable numbers require their
-  Python harness (planned).
+- **Own judge.** Cognitive results use our Gemini `judgeConstraint`. The paper's primary judge is
+  also Gemini (**gemini-2.5-flash**, paper Table 2), so ours is in the same family — but it is not
+  their exact model/prompt, so numbers are internal before/after, not podium-comparable.
+  Paper-comparable numbers require their Python harness (planned).
 - **Isolated ≠ paper setting.** The paper embeds cue+trigger in a long LoCoMo dialogue with
   interference; our isolated mode is easier and therefore optimistic. Interference mode needs §6.
 - **Small N / judge variance.** Factual LLM-judge run-to-run variance ≈ 2.6 pts (F14); cognitive

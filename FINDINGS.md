@@ -5,6 +5,36 @@ Each entry: **claim → evidence → status → caveat.** Tests are deterministi
 
 ---
 
+## F24 — LoCoMo-Plus source verification: headline numbers confirmed against the paper; 3 doc fixes
+
+**Claim:** the LoCoMo-Plus paper (`.data`/`PAPER.md` provenance) is real, correctly cited, and every
+number we quote from it reproduces from the primary source. A citation audit against the actual PDF
+(arXiv:2602.10715, pulled 2026-07-20) found the headline table exact and three doc-level defects, all
+now corrected. None affect `SUBMISSION.md`.
+
+**Verified against the paper (`papers/LoCoMo-Plus_2602.10715.pdf`, Li et al., ACL 2026, Xi'an Jiaotong
++ Tencent):**
+- Main table reproduces to the decimal: Mem0 57.24/**15.80**, SeCom 57.53/**14.90**, A-Mem 59.64/**17.20**,
+  gpt-4o 62.99/**21.05**, gemini-2.5-pro 71.78/**26.06** (ceiling), Qwen3-14B 59.65/**19.09**.
+- Dataset: local `.data/locomo_plus.json` = **401 cases** (causal 101, state/goal/value 100 each), matches.
+- Metric = **constraint consistency** (correct/partial/wrong) — matches our `cogJudge.ts` (1/0.5/0).
+
+**Corrected (doc-only, none in `SUBMISSION.md`):**
+1. **`papers/locomo.pdf` was mislabeled** — byte-identical (MD5 `47b281e1…`) to the LoCoMo-Plus PDF, i.e.
+   it was NOT the original LOCOMO paper. Removed the duplicate; added `LOCOMO_2402.17753.pdf` (the real
+   Maharana et al. 2024 LOCOMO) and `LoCoMo-Plus_2602.10715.pdf`, both correctly named.
+2. **`PAPER.md` said the paper's judge is "gpt-4o-mini" — wrong.** The paper's primary judge is
+   **gemini-2.5-flash** (Table 2; robustness across gemini-2.5-pro / gpt-4o / gpt-5-nano). This makes our
+   Gemini judge *same-family*, i.e. our before/after is closer to their protocol, not further. Fixed §4/§7.
+3. **`PAPER.md`'s "combined rank ≈ 20, similarity ≈ 0.51" disconnect figures are not in the paper**
+   ("0.51" appears nowhere). Replaced with the paper's actual wording (BM25 + MPNet filtering to remove
+   query-recoverable cues, §3).
+
+**Status:** ✅ primary-source verified; docs corrected. **Caveat:** verification via `pdftotext`
+extraction of a two-column PDF; the six table rows + judge + dataset size were each confirmed directly.
+
+---
+
 ## F23 — Clean single-variable reranker A/B (N=1,540): rerank buys NO accuracy; F15's +5.3 confirmed a confound
 
 **Claim:** with the reranker isolated as the ONLY variable — same chat/embed/judge/index/candidates,

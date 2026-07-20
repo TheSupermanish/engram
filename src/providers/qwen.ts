@@ -1,10 +1,12 @@
 /**
- * QwenCloud provider — talks to an OpenAI-compatible endpoint using native fetch only
- * (zero runtime dependencies). Most cloud LLM gateways, including Qwen/DashScope's
- * compatible mode, expose /chat/completions and /embeddings with the OpenAI schema.
+ * QwenCloud provider — talks to Alibaba Cloud's DashScope (Qwen Cloud) OpenAI-compatible
+ * endpoint using native fetch only (zero runtime dependencies). DashScope's compatible mode
+ * exposes /chat/completions and /embeddings with the OpenAI schema, so this one file is the
+ * only Alibaba-Cloud-specific code in the engine.
  *
- * !!! PENDING DOCS: confirm the exact base URL, model ids, and embedding path from the
- *     QwenCloud docs the user is providing. If the schema differs, only this file changes.
+ * Base URL: https://dashscope-intl.aliyuncs.com/compatible-mode/v1 (see .env.example).
+ * Chat: qwen-plus / qwen3-max / qwen-max (failover). Embeddings: text-embedding-v3/v4.
+ * Swapping providers is a one-line change (MEMORY_PROVIDER); nothing else in the engine moves.
  */
 
 import type { ChatMessage, Provider } from "./provider.js";
